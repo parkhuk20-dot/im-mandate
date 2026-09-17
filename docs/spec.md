@@ -210,7 +210,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 ## 9. 에이전트
 
-도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: OpenAI Responses API + 구조화 출력(`OPENAI_MODEL`). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
+도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: Anthropic Messages API 도구 사용 루프, Claude Sonnet(`ANTHROPIC_MODEL`, 기본 `claude-sonnet-4`; `ANTHROPIC_BASE_URL`로 호환 API 주소 지정). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
 
 에이전트 서버(`/run`, `/resume`)는 127.0.0.1에만 열리고, 앱-에이전트 토큰(`x-app-token`)과 허용된 앱 출처(CORS)를 요구한다. 은행 세션은 에이전트에 주지 않는다. **모의의 한계**: 앱-에이전트 토큰과 시연 세션은 소스에 고정된 문자열이다. 실제라면 사용자가 에이전트 서비스에 로그인해 받은 토큰과 은행 앱의 인증 세션이어야 하고, 로컬 서버에는 Host 헤더 검사(DNS 리바인딩 대비)가 필요하다. 게이트웨이의 CORS도 허용한 앱 출처(`APP_ORIGINS`)에만 연다.
 

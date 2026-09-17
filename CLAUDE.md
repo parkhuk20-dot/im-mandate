@@ -4,7 +4,7 @@
 
 한 문장: 에이전트는 카드번호도 비밀번호도 갖지 않는다. 사용자가 서명한 위임장만 갖고, 은행 게이트웨이가 위임장 범위 안의 결제만 통과시킨다.
 
-네 부분: 모의 가맹점(`merchants/`, 3곳 + 악성 1곳) / 위임 결제 게이트웨이(`gateway/`, 모의 은행·모의 지갑) / 쇼핑·납부 에이전트(`agent/`, OpenAI Responses API 또는 `AGENT_MODE=mock`) / 사용자 앱·분쟁 판정 화면(`app/`, React+TS+Vite). 원장·앵커는 `ledger/`.
+네 부분: 모의 가맹점(`merchants/`, 3곳 + 악성 1곳) / 위임 결제 게이트웨이(`gateway/`, 모의 은행·모의 지갑) / 쇼핑·납부 에이전트(`agent/`, Anthropic Messages API로 Claude Sonnet(`ANTHROPIC_MODEL`, 사용자 결정 2026-09-18) 또는 `AGENT_MODE=mock`) / 사용자 앱·분쟁 판정 화면(`app/`, React+TS+Vite). 원장·앵커는 `ledger/`.
 
 대회: 2026 AI Blockchain Challenge in Daegu(iM뱅크·대구디지털혁신진흥원). 공모주제 ④ 일상금융("일상 거래·결제 AI 어시스턴트", "행정 수수료·과태료 일괄 관리 AI 비서") + ⑤ 블록체인 기반 신뢰 인프라. 심사: 예선 = 실용성·문제해결력 / 기술 완성도 / 사업화 확장 가능성 / 제안 충실도, 본선 = 데이터·기술 활용도 / 완성도 / 사업화 확장 가능성 / 발표력·질의응답.
 

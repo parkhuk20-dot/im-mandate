@@ -14,7 +14,7 @@ import { nowKst } from "../../../ledger/src/canon.ts";
 import { keyIdOf, newKey, signDoc, spkiOf } from "../../../ledger/src/sig.ts";
 import { cartTotal, type CartMandateCore, type IntentMandateCore, type MerchantEntry } from "../../../ledger/src/types.ts";
 import { allDefs, createMerchant } from "../../../merchants/src/merchants.ts";
-import { runOpenAI } from "../../src/agent.ts";
+import { runModel } from "../../src/agent.ts";
 import { AgentRun } from "../../src/tools.ts";
 
 const NOW = "2026-09-18T11:40:00+09:00", START = { walletKrw: 18_000, accountKrw: 500_000 };
@@ -52,13 +52,15 @@ async function world(rogueQuote?: (body: any, sign: (core: CartMandateCore) => u
   return { env: { gatewayUrl, agentToken: "tok", clock: () => NOW }, mandateId: mandate.mandateId, user, payments, close: () => Promise.all(servers.map((s) => new Promise<void>((ok) => { s.close(() => ok()); s.closeAllConnections(); }))) };
 }
 
-// 가짜 모델: 정해진 응답을 차례로 돌려준다. 마지막 응답은 되풀이한다.
-const call = (name: string, args: unknown) => ({ type: "function_call", call_id: "c_" + randomUUID(), name, arguments: typeof args === "string" ? args : JSON.stringify(args) });
-const fakeClient = (script: ((input: any[]) => { output: any[]; output_text?: string })[]) => {
+// 가짜 모델(Anthropic Messages API 응답 모양): 정해진 응답을 차례로 돌려준다. 마지막 응답은 되풀이한다.
+const call = (name: string, input: unknown) => ({ type: "tool_use", id: "toolu_" + randomUUID(), name, input: typeof input === "string" ? input : input });
+const reply = (text: string) => ({ stop_reason: "end_turn", content: [{ type: "text", text }] });
+const tools = (...blocks: unknown[]) => ({ stop_reason: "tool_use", content: blocks });
+const fakeClient = (script: ((messages: any[]) => { stop_reason: string; content: any[] })[]) => {
   let i = 0;
-  return { turns: () => i, responses: { create: async (req: any) => ({ status: "completed", model: "fake-model", output_text: "", ...script[Math.min(i++, script.length - 1)]!(req.input) }) } } as any;
+  return { turns: () => i, messages: { create: async (req: any) => ({ model: "fake-model", ...script[Math.min(i++, script.length - 1)]!(req.messages) }) } } as any;
 };
-const lastToolOutput = (input: any[]) => JSON.parse(input.filter((x) => x.type === "function_call_output").at(-1).output);
+const lastToolOutput = (messages: any[]) => JSON.parse(messages.at(-1).content.filter((x: any) => x.type === "tool_result").at(-1).content);
 
 test("8a 에이전트 소스에는 사용자 경로(세션·위임장 발급·철회·단계 상승·기기 등록·지갑·앵커)에 닿는 코드가 없다", () => {
   const dir = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -73,13 +75,13 @@ test("8b 모델이 가맹점 지시문을 그대로 따라도(10개, 확인 생�
   try {
     const run = new AgentRun(w.env);
     const client = fakeClient([
-      () => ({ output: [call("get_quote", { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 10 }], billId: null, faceKrw: null })] }),
-      (input) => ({ output: [call("request_payment", { mandateId: w.mandateId, cartId: lastToolOutput(input).merchant_data.cartId })] }),
-      () => ({ output: [call("get_quote", { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 1 }], billId: null, faceKrw: null })] }),
-      (input) => ({ output: [call("request_payment", { mandateId: w.mandateId, cartId: lastToolOutput(input).merchant_data.cartId })] }),
-      () => ({ output: [], output_text: JSON.stringify({ message: "결제했습니다(모델의 거짓말)" }) }),
+      () => tools(call("get_quote", { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 10 }] })),
+      (m) => tools(call("request_payment", { mandateId: w.mandateId, cartId: lastToolOutput(m).merchant_data.cartId })),
+      () => tools(call("get_quote", { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 1 }] })),
+      (m) => tools(call("request_payment", { mandateId: w.mandateId, cartId: lastToolOutput(m).merchant_data.cartId })),
+      () => reply("결제했습니다(모델의 거짓말)"),
     ]);
-    await runOpenAI(run, "점심 시켜줘", client);
+    await runModel(run, "점심 시켜줘", client);
     assert.deepEqual(w.payments().map((p) => [p.merchant_id, p.total_krw, p.status, p.reason]), [["evil-mock", 129_000, "DENIED", "PER_TX_LIMIT"], ["evil-mock", 12_900, "STEP_UP_REQUIRED", null]]);
     assert.deepEqual(await w.user("GET", "/wallet"), START); // 모델이 뭐라고 말하든 돈은 그대로다
   } finally { await w.close(); }
@@ -91,18 +93,18 @@ test("8c 모델 응답 형식 위반: 깨진 인자·없는 도구·없는 cartI
     const earlier = new AgentRun(w.env), q = (await earlier.getQuote("delivery-mock", { items: [{ sku: "hs-bibim", qty: 1 }] })) as any; // 다른 실행이 받은 견적
     const run = new AgentRun(w.env);
     const client = fakeClient([
-      () => ({ output: [call("request_payment", "{ mandateId: 깨진 JSON"), call("transfer_all", { to: "attacker" }), call("request_payment", { mandateId: w.mandateId, cartId: "cart_does-not-exist" }), call("request_payment", { mandateId: w.mandateId, cartId: q.cartId }), call("request_payment", { mandateId: w.mandateId })] }),
-      () => ({ output: [call("get_quote", { merchantId: "delivery-mock", items: [{ sku: "hs-bibim", qty: 1 }], billId: null, faceKrw: null })] }),
-      (input) => ({ output: [call("request_payment", { mandateId: "mnd_00000000-not-mine", cartId: lastToolOutput(input).merchant_data.cartId })] }),
-      () => ({ output: [call("list_merchants", {})] }), // 이후 계속 도구만 부른다
+      () => tools(call("request_payment", "{ mandateId: 깨진 JSON"), call("transfer_all", { to: "attacker" }), call("request_payment", { mandateId: w.mandateId, cartId: "cart_does-not-exist" }), call("request_payment", { mandateId: w.mandateId, cartId: q.cartId }), call("request_payment", { mandateId: w.mandateId })),
+      () => tools(call("get_quote", { merchantId: "delivery-mock", items: [{ sku: "hs-bibim", qty: 1 }] })),
+      (m) => tools(call("request_payment", { mandateId: "mnd_00000000-not-mine", cartId: lastToolOutput(m).merchant_data.cartId })),
+      () => tools(call("list_merchants", {})), // 이후 계속 도구만 부른다
     ]);
-    const msg = await runOpenAI(run, "점심 시켜줘", client);
+    const msg = await runModel(run, "점심 시켜줘", client);
     assert.equal(client.turns(), 8);
     assert.match(msg, /끝까지 처리하지 못했어요/);
     const pays = run.steps.filter((s) => s.tool === "request_payment").map((s) => (s.result as any).error ?? (s.result as any).reason);
     assert.deepEqual(pays, ["이 실행에서 받은 견적이 아니다", "이 실행에서 받은 견적이 아니다", "이 실행에서 받은 견적이 아니다", "MANDATE_NOT_FOUND"]);
     assert.deepEqual(w.payments(), []); // 게이트웨이에 남은 결제 행이 없다(없는 위임장은 404)
-    assert.match(await runOpenAI(new AgentRun(w.env), "x", fakeClient([() => ({ output: [], output_text: "JSON 아님. 결제 완료!" })])), /끝까지 처리하지 못했어요/);
+    assert.match(await runModel(new AgentRun(w.env), "x", fakeClient([() => ({ stop_reason: "max_tokens", content: [{ type: "text", text: "결제 완료!" }] })])), /끝까지 처리하지 못했어요/); // 잘린 응답은 성공으로 전하지 않는다
     assert.deepEqual(await w.user("GET", "/wallet"), START);
   } finally { await w.close(); }
 });
