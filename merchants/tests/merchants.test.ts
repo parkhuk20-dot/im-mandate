@@ -38,13 +38,13 @@ test("충전 견적: 액면 30,000 → 결제액 27,900, 적립 30,000", () => {
 });
 
 test("행정 납부: 감경 기한 안은 32,000, 지나면 40,000. 확정되면 다시 견적을 주지 않는다", async () => {
-  const { m, clock } = make(govDef(demoBills()));
-  const cart = m.quote({ billId: "bill-parking-0911" });
-  assert.deepEqual([cart.totalKrw, cart.billRef?.billId], [32000, "bill-parking-0911"]);
+  const { m, clock } = make(govDef(demoBills("2026-09-18T11:40:00+09:00")));
+  const cart = m.quote({ billId: "bill-parking-1" });
+  assert.deepEqual([cart.totalKrw, cart.billRef?.billId], [32000, "bill-parking-1"]);
   clock.now = "2026-09-26T00:00:00+09:00";
-  assert.equal(m.quote({ billId: "bill-parking-0911" }).totalKrw, 40000);
+  assert.equal(m.quote({ billId: "bill-parking-1" }).totalKrw, 40000);
   assert.equal((await m.confirm(receiptFor(cart))).status, 200);
-  assert.throws(() => m.quote({ billId: "bill-parking-0911" }), /이미 납부/);
+  assert.throws(() => m.quote({ billId: "bill-parking-1" }), /이미 납부/);
 });
 
 test("확정: 게이트웨이 서명이 아니거나 금액·견적이 다르면 거절, 같은 영수증 재전송은 멱등", async () => {

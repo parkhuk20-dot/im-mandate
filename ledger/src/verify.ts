@@ -111,7 +111,7 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
     scopeOk = add("범위: 1회 한도(결제액과 적립액 중 큰 쪽)", recordCart.totalKrw > 0 && Math.max(recordCart.totalKrw, recordCart.creditKrw ?? 0) <= md.limits.perTransactionKrw, `${Math.max(recordCart.totalKrw, recordCart.creditKrw ?? 0)} / ${md.limits.perTransactionKrw}`) === true && scopeOk;
     scopeOk = add("범위: 충전 적립액이 결제액과 맞는다", creditOk(recordCart), `결제 ${recordCart.totalKrw} / 적립 ${recordCart.creditKrw}`) === true && scopeOk;
     // 철회: 승인 기록보다 앞선 철회 기록이 있거나, 체인의 철회 시각이 승인보다 앞서거나, 체인에 등록된 적이 없으면 은행이 철회·등록을 무시하고 승인한 것이다.
-    const revokedBefore = ev.records.some((x) => x.kind === "MANDATE_REVOKED" && x.seq < final.seq) || (chainRevokedAt !== undefined && Date.parse(chainRevokedAt) <= Date.parse(final.createdAt));
+    const revokedBefore = ev.records.some((x) => x.kind === "MANDATE_REVOKED" && x.seq < final.seq) || (chainRevokedAt !== undefined && Date.parse(chainRevokedAt) + 1000 <= Date.parse(final.createdAt)); // 블록 시각은 초 단위로 내림된다 → 1초 여유
     scopeOk = add("범위: 승인 시점에 위임이 철회되지 않았다", !revokedBefore && chainMandateStatus !== "UNKNOWN", revokedBefore ? "철회된 뒤에 승인됐다" : "체인에 등록되지 않은 위임장으로 승인됐다") === true && scopeOk;
     scopeOk = add("범위: 유효 기간", t >= Date.parse(md.validFrom) && t < Date.parse(md.validUntil)) === true && scopeOk;
     scopeOk = add("범위: 에이전트", req.agentId === md.agentId) === true && scopeOk;

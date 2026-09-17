@@ -83,9 +83,11 @@ export function govDef(bills: Bill[]): MerchantDef {
     onConfirmed: (cart) => { const bl = bills.find((x) => x.billId === cart.billRef?.billId); if (bl) bl.status = "PAID"; },
   };
 }
-export const demoBills = (): Bill[] => [
-  { billId: "bill-parking-0911", title: "주정차 위반 과태료", amountKrw: 40000, reducedAmountKrw: 32000, reducedUntil: "2026-09-25T23:59:59+09:00", dueDate: "2026-10-31T23:59:59+09:00", status: "UNPAID" },
-  { billId: "bill-cert-0917", title: "증명서 발급 수수료", amountKrw: 1000, reducedAmountKrw: null, reducedUntil: null, dueDate: "2026-10-17T23:59:59+09:00", status: "UNPAID" },
+// 날짜는 서버를 띄운 시각 기준이다(감경 기한 +7일, 납부기한 +43일). 언제 시연해도 "기한이 임박한 감경"이 성립한다. 금액·기한은 지어낸 값이다.
+const endOfDayKst = (now: string, plusDays: number) => nowKst(new Date(Date.parse(now) + plusDays * 86400e3)).slice(0, 10) + "T23:59:59+09:00";
+export const demoBills = (now: string = nowKst()): Bill[] => [
+  { billId: "bill-parking-1", title: "주정차 위반 과태료", amountKrw: 40000, reducedAmountKrw: 32000, reducedUntil: endOfDayKst(now, 7), dueDate: endOfDayKst(now, 43), status: "UNPAID" },
+  { billId: "bill-cert-1", title: "증명서 발급 수수료", amountKrw: 1000, reducedAmountKrw: null, reducedUntil: null, dueDate: endOfDayKst(now, 29), status: "UNPAID" },
 ];
 
 // ---------- 공통 서버 ----------
@@ -141,4 +143,4 @@ export function createMerchant(def: MerchantDef, opts: MerchantOptions) {
   return { handle, entry, quote, confirm, def };
 }
 
-export const allDefs = (): MerchantDef[] => [DELIVERY, TOPUP, govDef(demoBills()), EVIL];
+export const allDefs = (now?: string): MerchantDef[] => [DELIVERY, TOPUP, govDef(demoBills(now)), EVIL];
