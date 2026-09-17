@@ -1,0 +1,22 @@
+{
+  "name": "im-mandate",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "위임 결제 게이트웨이(모의). 실제 은행·카드망·지역화폐·체인과 연결되지 않는다.",
+  "scripts": {
+    "test": "node --test \"ledger/tests/**/*.test.ts\" \"gateway/tests/**/*.test.ts\" \"merchants/tests/**/*.test.ts\" \"agent/tests/**/*.test.ts\"",
+    "typecheck": "tsc -p .",
+    "gateway": "node gateway/src/server.ts",
+    "merchants": "node merchants/src/server.ts",
+    "chain": "npm --prefix ledger/chain run node",
+    "chain:deploy": "node ledger/scripts/deploy.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "ethers": "^6.17.0"
+  }
+}

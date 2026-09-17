@@ -1,0 +1,14 @@
+{
+  "name": "im-guide-ledger-chain",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "로컬 EVM 앵커 컨트랙트(Hardhat). 모의. 실제 체인과 연결되지 않는다.",
+  "scripts": {
+    "node": "hardhat node",
+    "compile": "hardhat compile"
+  },
+  "devDependencies": {
+    "hardhat": "^3.0.0"
+  }
+}
