@@ -1,0 +1,113 @@
+// 에이전트 도구 실행기. 도구 4개: list_merchants, get_quote, request_payment, ask_user. 계약: docs/spec.md 9절.
+// 에이전트는 지갑·계좌·위임장 발급·철회·단계 상승에 닿는 경로가 없다. 결제는 게이트웨이 POST /payments 하나뿐이다.
+// 가맹점 주소는 게이트웨이 등록부에서만 얻는다. 가맹점이 돌려준 텍스트 안의 URL·지시는 따라가지 않는다. 모의다.
+import { hashCanonical, nowKst, sha256 } from "../../ledger/src/canon.ts";
+import type { CartMandate, IntentMandateCore, MerchantEntry, Receipt } from "../../ledger/src/types.ts";
+
+export type Env = { gatewayUrl: string; agentToken: string; clock?: () => string };
+export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { monthlyUsedKrw?: number };
+export type Step = { tool: string; args: unknown; result: unknown; at: string };
+type TraceEntry = { tool: string; args?: unknown; argsHash: string; resultHash: string; at: string };
+
+// 거절 사유 → 쉬운 말. 모르는 코드는 코드 그대로 보여 준다.
+const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+export function explain(reason: string, m?: MandateView): string {
+  const t: Record<string, string> = {
+    PER_TX_LIMIT: `한 번에 쓸 수 있는 금액${m ? `(${won(m.limits.perTransactionKrw)})` : ""}을 넘어서 결제하지 않았어요.`,
+    MONTHLY_LIMIT: `이번 달에 맡기신 한도${m ? `(${won(m.limits.monthlyKrw)})` : ""}를 넘게 돼서 결제하지 않았어요.`,
+    MANDATE_REVOKED: "맡기신 것을 거두셨기 때문에 결제하지 않았어요.",
+    MANDATE_EXPIRED: "맡기신 기간이 끝나서 결제하지 않았어요.",
+    MERCHANT_NOT_ALLOWED: "허락하신 가게가 아니라서 결제하지 않았어요.",
+    ACTION_NOT_ALLOWED: "허락하신 종류의 결제가 아니라서 하지 않았어요.",
+    CART_SIGNATURE_INVALID: "가게가 확인해 준 금액과 달라서 은행이 결제를 막았어요.",
+    INSUFFICIENT_FUNDS: "잔액이 모자라서 결제하지 못했어요.",
+    CHAIN_UNAVAILABLE: "위임 상태를 확인할 수 없어서 안전하게 결제를 멈췄어요.",
+  };
+  return t[reason] ?? `은행이 결제를 거절했어요(${reason}).`;
+}
+
+export class AgentRun {
+  readonly steps: Step[] = [];
+  private trace: TraceEntry[] = [];
+  private carts = new Map<string, CartMandate>();
+  private registry: MerchantEntry[] | null = null;
+  private env: Env;
+  readonly runId = crypto.randomUUID();
+  question: string | null = null; // ask_user가 불리면 실행을 멈추고 사용자에게 묻는다
+  constructor(env: Env) { this.env = env; }
+
+  private now = () => (this.env.clock ?? (() => nowKst()))();
+  private async gw(method: "GET" | "POST", path: string, body?: unknown) {
+    const r = await fetch(this.env.gatewayUrl + path, { method, headers: { "content-type": "application/json", "x-agent-token": this.env.agentToken }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as any };
+  }
+  private record<T>(tool: string, args: unknown, result: T, traceArgs = true): T {
+    const at = this.now();
+    this.steps.push({ tool, args, result, at });
+    this.trace.push({ tool, ...(traceArgs ? { args } : {}), argsHash: hashCanonical(args), resultHash: hashCanonical(result), at });
+    return result;
+  }
+
+  // 실행 전에 실행기가 읽어 모델에 주는 맥락. 도구가 아니다.
+  async context(): Promise<{ mandates: MandateView[]; walletKrw: number | null }> {
+    const [m, w] = await Promise.all([this.gw("GET", "/agent/mandates"), this.gw("GET", "/agent/wallet")]);
+    return { mandates: m.status === 200 ? m.body.mandates : [], walletKrw: w.status === 200 ? w.body.walletKrw : null };
+  }
+
+  async listMerchants() {
+    const r = await this.gw("GET", "/merchants");
+    this.registry = (r.body.merchants ?? []) as MerchantEntry[];
+    const out = await Promise.all(this.registry.map(async (e) => {
+      try { const c = (await (await fetch(`${e.baseUrl}/catalog`)).json()) as { catalog: unknown }; return { merchantId: e.merchantId, name: e.name, category: e.category, actions: e.actions, catalog: c.catalog }; }
+      catch { return { merchantId: e.merchantId, name: e.name, category: e.category, actions: e.actions, catalog: null, error: "가맹점 응답 없음" }; }
+    }));
+    return this.record("list_merchants", {}, { merchants: out });
+  }
+
+  async getQuote(merchantId: string, request: { items?: { sku: string; qty: number }[] | null; billId?: string | null; faceKrw?: number | null }) {
+    const args = { merchantId, ...Object.fromEntries(Object.entries(request).filter(([, v]) => v !== null && v !== undefined)) };
+    if (!this.registry) await this.listMerchants();
+    const e = this.registry!.find((x) => x.merchantId === merchantId);
+    if (!e) return this.record("get_quote", args, { error: "등록부에 없는 가맹점" });
+    const r = await fetch(`${e.baseUrl}/quote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+    const b = (await r.json()) as { cart?: CartMandate; error?: string; detail?: string };
+    if (r.status !== 200 || !b.cart) return this.record("get_quote", args, { error: b.detail ?? b.error ?? "견적 실패" });
+    this.carts.set(b.cart.cartId, b.cart); // 서명된 Cart 본문은 실행기가 보관한다. 모델은 cartId만 다시 말한다.
+    const c = b.cart;
+    return this.record("get_quote", args, { cartId: c.cartId, merchantId: c.merchantId, action: c.action, items: c.items, fees: c.fees, discountKrw: c.discountKrw, totalKrw: c.totalKrw, creditKrw: c.creditKrw, billRef: c.billRef, expiresAt: c.expiresAt });
+  }
+
+  async requestPayment(mandateId: string, cartId: string, mandates: MandateView[] = []) {
+    const args = { mandateId, cartId };
+    const cart = this.carts.get(cartId);
+    if (!cart) return this.record("request_payment", args, { error: "이 실행에서 받은 견적이 아니다" });
+    const idempotencyKey = sha256(`${this.runId}:${cartId}`).slice(0, 32); // 같은 실행·같은 견적의 재시도는 같은 키
+    const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace });
+    const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUp?: { reasons: string[] }; error?: string };
+    if (b.decision === "APPROVED" && b.receipt) return this.record("request_payment", args, { decision: "APPROVED", paymentId: b.paymentId, totalKrw: cart.totalKrw, merchantConfirmed: await this.confirmWithMerchant(cart.merchantId, b.receipt) });
+    if (b.decision === "STEP_UP_REQUIRED") return this.record("request_payment", args, { decision: "STEP_UP_REQUIRED", paymentId: b.paymentId, totalKrw: cart.totalKrw, reasons: b.stepUp?.reasons ?? [], note: "사용자가 앱에서 금액과 상대를 보고 직접 승인해야 한다. 에이전트는 승인할 수 없다." });
+    const reason = b.reason ?? b.error ?? `HTTP_${r.status}`;
+    return this.record("request_payment", args, { decision: "DENIED", reason, plain: explain(reason, mandates.find((m) => m.mandateId === mandateId)) });
+  }
+
+  askUser(question: string) {
+    this.question = question.slice(0, 300);
+    return this.record("ask_user", { question: this.question }, { asked: true }, false); // 자유 문장은 기록에 해시만 남긴다
+  }
+
+  async confirmWithMerchant(merchantId: string, receipt: Receipt): Promise<boolean> {
+    if (!this.registry) this.registry = ((await this.gw("GET", "/merchants")).body.merchants ?? []) as MerchantEntry[];
+    const e = this.registry.find((x) => x.merchantId === merchantId);
+    if (!e) return false;
+    try { return (await fetch(`${e.baseUrl}/confirm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ receipt }) })).status === 200; } catch { return false; }
+  }
+
+  // 단계 상승을 사용자가 앱에서 승인한 뒤: 영수증을 받아 가맹점에 확정을 보낸다.
+  async resume(paymentId: string) {
+    const r = await this.gw("GET", `/agent/payments/${paymentId}`);
+    const b = r.body as { decision?: string; reason?: string; receipt?: Receipt };
+    if (r.status !== 200) return { decision: "UNKNOWN", merchantConfirmed: false };
+    if (b.decision !== "APPROVED" || !b.receipt) return { decision: b.decision ?? "UNKNOWN", reason: b.reason, merchantConfirmed: false };
+    return { decision: "APPROVED", merchantConfirmed: await this.confirmWithMerchant(b.receipt.merchantId, b.receipt) };
+  }
+}
