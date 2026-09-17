@@ -5,7 +5,7 @@ import { hashCanonical, nowKst, sha256 } from "../../ledger/src/canon.ts";
 import type { CartMandate, IntentMandateCore, MerchantEntry, Receipt } from "../../ledger/src/types.ts";
 
 export type Env = { gatewayUrl: string; agentToken: string; clock?: () => string };
-export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { monthlyUsedKrw?: number };
+export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { usedThisMonthKrw?: number };
 export type Step = { tool: string; args: unknown; result: unknown; at: string };
 type TraceEntry = { tool: string; args?: unknown; argsHash: string; resultHash: string; at: string };
 
@@ -41,17 +41,20 @@ export class AgentRun {
     const r = await fetch(this.env.gatewayUrl + path, { method, headers: { "content-type": "application/json", "x-agent-token": this.env.agentToken }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as any };
   }
-  private record<T>(tool: string, args: unknown, result: T, traceArgs = true): T {
+  // traceArgs: 게이트웨이에 내는 기록용 인자. 작은 구조(값·값의 배열·1단계 객체)만 받으므로 필요하면 납작하게 바꿔 준다. false면 해시만.
+  private record<T>(tool: string, args: unknown, result: T, traceArgs: unknown = args): T {
     const at = this.now();
     this.steps.push({ tool, args, result, at });
-    this.trace.push({ tool, ...(traceArgs ? { args } : {}), argsHash: hashCanonical(args), resultHash: hashCanonical(result), at });
+    this.trace.push({ tool, ...(traceArgs !== false ? { args: traceArgs } : {}), argsHash: hashCanonical(args), resultHash: hashCanonical(result), at });
     return result;
   }
 
   // 실행 전에 실행기가 읽어 모델에 주는 맥락. 도구가 아니다.
   async context(): Promise<{ mandates: MandateView[]; walletKrw: number | null }> {
-    const [m, w] = await Promise.all([this.gw("GET", "/agent/mandates"), this.gw("GET", "/agent/wallet")]);
-    return { mandates: m.status === 200 ? m.body.mandates : [], walletKrw: w.status === 200 ? w.body.walletKrw : null };
+    const m = await this.gw("GET", "/agent/mandates"), mandates: MandateView[] = m.status === 200 ? m.body.mandates : [];
+    if (mandates.length === 0) return { mandates, walletKrw: null }; // 잔액은 위임장이 있을 때만 볼 수 있다
+    const w = await this.gw("GET", `/agent/wallet?mandateId=${encodeURIComponent(mandates[0]!.mandateId)}`);
+    return { mandates, walletKrw: w.status === 200 ? w.body.walletKrw : null };
   }
 
   async listMerchants() {
@@ -66,15 +69,16 @@ export class AgentRun {
 
   async getQuote(merchantId: string, request: { items?: { sku: string; qty: number }[] | null; billId?: string | null; faceKrw?: number | null }) {
     const args = { merchantId, ...Object.fromEntries(Object.entries(request).filter(([, v]) => v !== null && v !== undefined)) };
+    const flat = { ...args, ...(request.items ? { items: request.items.map((i) => `${String(i.sku).slice(0, 60)} x${i.qty}`) } : {}) };
     if (!this.registry) await this.listMerchants();
     const e = this.registry!.find((x) => x.merchantId === merchantId);
-    if (!e) return this.record("get_quote", args, { error: "등록부에 없는 가맹점" });
+    if (!e) return this.record("get_quote", args, { error: "등록부에 없는 가맹점" }, flat);
     const r = await fetch(`${e.baseUrl}/quote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
     const b = (await r.json()) as { cart?: CartMandate; error?: string; detail?: string };
-    if (r.status !== 200 || !b.cart) return this.record("get_quote", args, { error: b.detail ?? b.error ?? "견적 실패" });
+    if (r.status !== 200 || !b.cart) return this.record("get_quote", args, { error: b.detail ?? b.error ?? "견적 실패" }, flat);
     this.carts.set(b.cart.cartId, b.cart); // 서명된 Cart 본문은 실행기가 보관한다. 모델은 cartId만 다시 말한다.
     const c = b.cart;
-    return this.record("get_quote", args, { cartId: c.cartId, merchantId: c.merchantId, action: c.action, items: c.items, fees: c.fees, discountKrw: c.discountKrw, totalKrw: c.totalKrw, creditKrw: c.creditKrw, billRef: c.billRef, expiresAt: c.expiresAt });
+    return this.record("get_quote", args, { cartId: c.cartId, merchantId: c.merchantId, action: c.action, items: c.items, fees: c.fees, discountKrw: c.discountKrw, totalKrw: c.totalKrw, creditKrw: c.creditKrw, billRef: c.billRef, expiresAt: c.expiresAt }, flat);
   }
 
   async requestPayment(mandateId: string, cartId: string, mandates: MandateView[] = []) {
@@ -83,9 +87,9 @@ export class AgentRun {
     if (!cart) return this.record("request_payment", args, { error: "이 실행에서 받은 견적이 아니다" });
     const idempotencyKey = sha256(`${this.runId}:${cartId}`).slice(0, 32); // 같은 실행·같은 견적의 재시도는 같은 키
     const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace });
-    const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUp?: { reasons: string[] }; error?: string };
+    const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUpReasons?: string[]; error?: string };
     if (b.decision === "APPROVED" && b.receipt) return this.record("request_payment", args, { decision: "APPROVED", paymentId: b.paymentId, totalKrw: cart.totalKrw, merchantConfirmed: await this.confirmWithMerchant(cart.merchantId, b.receipt) });
-    if (b.decision === "STEP_UP_REQUIRED") return this.record("request_payment", args, { decision: "STEP_UP_REQUIRED", paymentId: b.paymentId, totalKrw: cart.totalKrw, reasons: b.stepUp?.reasons ?? [], note: "사용자가 앱에서 금액과 상대를 보고 직접 승인해야 한다. 에이전트는 승인할 수 없다." });
+    if (b.decision === "STEP_UP_REQUIRED") return this.record("request_payment", args, { decision: "STEP_UP_REQUIRED", paymentId: b.paymentId, totalKrw: cart.totalKrw, reasons: b.stepUpReasons ?? [], note: "사용자가 앱에서 금액과 상대를 보고 직접 승인해야 한다. 에이전트는 승인할 수 없다." });
     const reason = b.reason ?? b.error ?? `HTTP_${r.status}`;
     return this.record("request_payment", args, { decision: "DENIED", reason, plain: explain(reason, mandates.find((m) => m.mandateId === mandateId)) });
   }

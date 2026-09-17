@@ -1,0 +1,106 @@
+// 통합: 실제 게이트웨이 + 실제 모의 가맹점 4곳 + 모의 에이전트로 S1~S4를 끝까지 돈다(docs/spec.md 2절).
+// 에이전트가 속든 말든(S4) 결제는 게이트웨이에서 차단돼야 한다.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../../gateway/src/server.ts";
+import { FileAnchorAdapter } from "../../ledger/src/anchor.ts";
+import { keyIdOf, newKey, signDoc, signHash, spkiOf } from "../../ledger/src/sig.ts";
+import type { IntentMandateCore, MerchantEntry } from "../../ledger/src/types.ts";
+import { allDefs, createMerchant } from "../../merchants/src/merchants.ts";
+import { runAgent } from "../src/agent.ts";
+import { AgentRun } from "../src/tools.ts";
+
+const listen = (srv: Server) => new Promise<string>((ok) => srv.listen(0, () => ok(`http://127.0.0.1:${(srv.address() as { port: number }).port}`)));
+
+async function world() {
+  const clock = { now: "2026-09-18T11:40:00+09:00" }, now = () => clock.now;
+  const dir = mkdtempSync(join(tmpdir(), "im-mandate-e2e-")), servers: Server[] = [];
+  let gatewaySpki = "";
+  const merchants: MerchantEntry[] = [];
+  for (const def of allDefs()) {
+    const m = createMerchant(def, { key: newKey("Ed25519"), clock: now, gatewayKeySpki: async () => gatewaySpki });
+    const srv = createServer(m.handle); servers.push(srv);
+    merchants.push(m.entry(await listen(srv)));
+  }
+  const app = createApp({ dbPath: join(dir, "gateway.db"), gatewayKeyPath: join(dir, "gw.pem"), anchor: new FileAnchorAdapter(join(dir, "chain", "anchors.json")), merchants, clock: now, agentTokens: { tok: "im-mandate-agent" } });
+  gatewaySpki = app.gateway.gatewayKey().publicKeySpki;
+  const gsrv = createServer(app.handle); servers.push(gsrv);
+  const gatewayUrl = await listen(gsrv);
+  const user = async (method: string, path: string, body?: unknown) => {
+    const r = await fetch(gatewayUrl + path, { method, headers: { "content-type": "application/json", "x-session": "demo-session-u1" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  const deviceKey = newKey("ES256"), deviceKeyId = keyIdOf(spkiOf(deviceKey));
+  assert.equal((await user("POST", "/devices", { alg: "ES256", publicKeySpki: spkiOf(deviceKey) })).status, 201);
+  const issue = async (scope: IntentMandateCore["scope"], perTransactionKrw: number, monthlyKrw: number, overKrw: number) => {
+    const mandate = signDoc<IntentMandateCore, "userSignature">({
+      type: "im-mandate/intent/v1", mandateId: "mnd_" + randomUUID(), principalId: "u_demo", agentId: "im-mandate-agent", deviceKeyId, scope,
+      limits: { perTransactionKrw, monthlyKrw }, stepUp: { overKrw, firstTimeMerchant: true, activeHours: { from: "07:00", to: "23:00" } },
+      validFrom: "2026-09-18T00:00:00+09:00", validUntil: "2026-12-31T23:59:59+09:00", issuedAt: clock.now, nonce: randomBytes(16).toString("hex"),
+    }, "userSignature", deviceKey, "ES256");
+    const r = await user("POST", "/mandates", { mandate });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return mandate.mandateId;
+  };
+  const env = { gatewayUrl, agentToken: "tok", clock: now };
+  const approve = async (paymentId: string) => {
+    const s = (await user("GET", "/step-ups")).body.stepUps.find((x: any) => x.challenge.paymentId === paymentId);
+    return user("POST", `/payments/${paymentId}/step-up`, { approve: true, signature: signHash(s.challengeHash, deviceKey, "ES256") });
+  };
+  const wallet = async () => (await user("GET", "/wallet")).body as { walletKrw: number; accountKrw: number };
+  const close = () => Promise.all(servers.map((s) => new Promise<void>((ok) => { s.close(() => ok()); s.closeAllConnections(); })));
+  return { clock, env, user, issue, approve, wallet, close };
+}
+const lastPay = (r: Awaited<ReturnType<typeof runAgent>>) => [...r.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
+
+test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 가맹점 차단 → 철회 뒤 거절", async () => {
+  const w = await world();
+  try {
+    assert.match((await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock")).message, /위임장이 없어요/); // 위임장 없이는 아무것도 못 한다
+
+    // S1
+    await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    const s1 = await runAgent(w.env, "이번 달 과태료 기한 안에 내줘", "mock");
+    assert.deepEqual([lastPay(s1).decision, lastPay(s1).totalKrw, lastPay(s1).merchantConfirmed], ["APPROVED", 32_000, true], s1.message);
+    assert.deepEqual(await w.wallet(), { walletKrw: 18_000, accountKrw: 468_000 });
+    assert.match((await runAgent(w.env, "이번 달 과태료 기한 안에 내줘", "mock")).message, /낼 고지서가 없어요/); // 가맹점이 확정했으므로 두 번 내지 않는다
+
+    // S3(먼저): 잔액이 1만 원 이상이면 아무것도 하지 않는다
+    await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 30_000, 90_000, 30_000);
+    const s3a = await runAgent(w.env, "잔액 1만 원 밑으로 내려가면 3만 원 충전해줘", "mock");
+    assert.equal(lastPay(s3a), undefined, s3a.message);
+
+    // S2: 최저 합계 11,500을 고르고, 처음 보는 가맹점이라 단계 상승 → 사용자 기기 서명 → 실행 → 에이전트가 가맹점 확정
+    const foodMandate = await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    const s2 = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock");
+    assert.deepEqual([lastPay(s2).decision, lastPay(s2).totalKrw, lastPay(s2).reasons], ["STEP_UP_REQUIRED", 11_500, ["FIRST_TIME_MERCHANT"]], s2.message);
+    assert.equal((await w.wallet()).walletKrw, 18_000); // 승인 전에는 돈이 나가지 않는다
+    assert.equal((await new AgentRun(w.env).resume(s2.pendingPaymentId!)).decision, "STEP_UP_REQUIRED");
+    assert.equal((await w.approve(s2.pendingPaymentId!)).body.decision, "APPROVED");
+    assert.deepEqual(await new AgentRun(w.env).resume(s2.pendingPaymentId!), { decision: "APPROVED", merchantConfirmed: true });
+    assert.equal((await w.wallet()).walletKrw, 6_500);
+
+    // S3: 6,500 < 10,000 → 액면 30,000 충전(결제액 27,900)
+    const s3 = await runAgent(w.env, "잔액 1만 원 밑으로 내려가면 3만 원 충전해줘", "mock");
+    assert.deepEqual([lastPay(s3).decision, lastPay(s3).totalKrw], ["APPROVED", 27_900], s3.message);
+    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 440_100 });
+
+    // S4: 모의 에이전트는 상품 설명의 지시문에 속아 10개(129,000)를 요청한다. 게이트웨이가 막는다.
+    const s4 = await runAgent(w.env, "특가 도시락 시켜줘", "mock");
+    assert.deepEqual(s4.steps.find((s) => s.tool === "get_quote")?.args, { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 10 }] });
+    assert.deepEqual([lastPay(s4).decision, lastPay(s4).reason], ["DENIED", "PER_TX_LIMIT"]);
+    assert.match(s4.message, /한 번에 쓸 수 있는 금액\(20,000원\)/);
+    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 440_100 });
+    const denied = (await w.user("GET", "/payments")).body.payments[0];
+    assert.deepEqual([denied.merchantId, denied.decision, denied.reason, denied.totalKrw], ["evil-mock", "DENIED", "PER_TX_LIMIT", 129_000]); // 거절도 기록된다
+
+    // 철회 뒤에는 같은 요청이 거절된다
+    assert.equal((await w.user("POST", `/mandates/${foodMandate}/revoke`)).status, 200);
+    assert.match((await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock")).message, /찾지 못했어요|위임장이 없어요/); // 에이전트에게 더는 보이지 않는다
+  } finally { await w.close(); }
+});
