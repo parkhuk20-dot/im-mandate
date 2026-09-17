@@ -8,3 +8,4 @@ dist/
 */data/
 ledger/chain/artifacts/
 ledger/chain/cache/
+.demo-logs/

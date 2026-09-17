@@ -1,0 +1,38 @@
+// 게이트웨이(모의 은행)·에이전트 호출. 사용자 경로는 x-session으로만 들어간다. 모의다.
+import type { MandateCore, MerchantInfo } from "./mandate.ts";
+import type { Signature } from "./device.ts";
+import type { Evidence } from "../../ledger/src/verify.ts";
+
+const GW = import.meta.env.VITE_GATEWAY_URL ?? "http://127.0.0.1:8790";
+const AGENT = import.meta.env.VITE_AGENT_URL ?? "http://127.0.0.1:8795";
+
+async function call<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": "demo-session-u1" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.detail ?? j.error ?? `HTTP ${r.status}`);
+  return j as T;
+}
+export type SignedMandate = MandateCore & { hash: string; userSignature: Signature };
+export type MandateView = { mandate: SignedMandate; status: "ACTIVE" | "REVOKED"; revokedAt: string | null; usedThisMonthKrw: number };
+export type Challenge = { type: string; paymentId: string; mandateId: string; merchantId: string; merchantName: string; totalKrw: number; cartHash: string; reasons: string[]; nonce: string; expiresAt: string };
+export type CartView = { items: { name: string; unitPriceKrw: number; qty: number }[]; fees: { name: string; amountKrw: number }[]; discountKrw: number; totalKrw: number };
+export type StepUp = { challenge: Challenge; challengeHash: string; cart: CartView };
+export type Payment = { paymentId: string; mandateId: string; merchantId: string; merchantName: string | null; totalKrw: number; decision: "APPROVED" | "DENIED" | "STEP_UP_REQUIRED"; reason: string | null; createdAt: string };
+export type AgentStep = { tool: string; args: Record<string, unknown>; result: Record<string, unknown>; at: string };
+export type RunResult = { mode: string; model: string; message: string; question: string | null; steps: AgentStep[]; pendingPaymentId: string | null };
+
+export const api = {
+  registerDevice: (publicKeySpki: string) => call<{ deviceKeyId: string }>(GW, "POST", "/devices", { alg: "ES256", publicKeySpki }),
+  merchants: () => call<{ merchants: MerchantInfo[] }>(GW, "GET", "/merchants").then((r) => r.merchants),
+  mandates: () => call<{ mandates: MandateView[] }>(GW, "GET", "/mandates").then((r) => r.mandates),
+  issue: (mandate: SignedMandate) => call(GW, "POST", "/mandates", { mandate }),
+  revoke: (id: string) => call(GW, "POST", `/mandates/${id}/revoke`, {}),
+  wallet: () => call<{ walletKrw: number; accountKrw: number }>(GW, "GET", "/wallet"),
+  stepUps: () => call<{ stepUps: StepUp[] }>(GW, "GET", "/step-ups").then((r) => r.stepUps),
+  resolveStepUp: (paymentId: string, approve: boolean, signature?: Signature) => call<{ decision: string; reason?: string }>(GW, "POST", `/payments/${paymentId}/step-up`, approve ? { approve, signature } : { approve }),
+  payments: () => call<{ payments: Payment[] }>(GW, "GET", "/payments").then((r) => r.payments),
+  evidence: (paymentId: string) => call<Evidence>(GW, "GET", `/payments/${paymentId}/evidence`),
+  anchor: () => call<{ batchId: string | null; root: string | null; count: number }>(GW, "POST", "/anchor", {}),
+  run: (request: string, mode?: "mock") => call<RunResult>(AGENT, "POST", "/run", { request, ...(mode ? { mode } : {}) }),
+  resume: (paymentId: string) => call<{ decision: string; merchantConfirmed: boolean }>(AGENT, "POST", "/resume", { paymentId }),
+};

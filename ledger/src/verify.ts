@@ -60,7 +60,7 @@ async function merkleRootFrom(leaf: string, proof: ProofStep[]) {
 // ---------- 판정 ----------
 export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<{ verdict: Verdict; label: string; reason: string | null; checks: CheckLine[]; chainMandateStatus: string | null }> {
   const checks: CheckLine[] = [];
-  const add = (name: string, ok: boolean | null, detail?: string) => { checks.push({ name, ok, ...(detail ? { detail } : {}) }); return ok; };
+  const add = (name: string, ok: boolean | null, detail?: string) => { checks.push({ name, ok, ...(detail && ok !== true ? { detail } : {}) }); return ok; }; // 설명은 통과하지 못한 줄에만 붙인다
   let tampered = false, pending = false, anchorRef: string | null = null;
 
   // 1. 기록: leafHash 재계산 → 포함 증명 → 체인의 루트
@@ -117,11 +117,11 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
     scopeOk = mandateSigOk && cartOk && scopeOk;
   }
 
-  const verdict: Verdict = tampered ? "TAMPERED"
+  // 변조가 보이면 변조. 앵커 전이거나 체인을 못 읽었으면 어떤 결정이든 보류(기록이 아직 은행 밖에 고정되지 않았다).
+  const verdict: Verdict = tampered ? "TAMPERED" : pending || decision === "STEP_UP_REQUIRED" ? "PENDING"
     : decision === "DENIED" ? (reason?.startsWith("CART_") || !cartOk ? "MISMATCH" : "BLOCKED")
-    : decision === "STEP_UP_REQUIRED" ? "PENDING"
-    : !scopeOk ? "SCOPE_VIOLATION" : pending ? "PENDING" : "OK";
-  return { verdict, label: VERDICT_LABEL[verdict], reason: decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : verdict === "PENDING" ? "아직 앵커되지 않았거나 체인을 읽지 못했다" : reason, checks, chainMandateStatus };
+    : !scopeOk ? "SCOPE_VIOLATION" : "OK";
+  return { verdict, label: VERDICT_LABEL[verdict], reason: verdict !== "PENDING" ? reason : decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : `아직 앵커되지 않았거나 체인을 읽지 못했다(게이트웨이 결정: ${decision}${reason ? ` ${reason}` : ""})`, checks, chainMandateStatus };
 }
 
 // ---------- 체인 읽기(EVM JSON-RPC, fetch만) ----------

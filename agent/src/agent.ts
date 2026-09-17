@@ -40,7 +40,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const face = parseWon(request, new RegExp(AMOUNT + "\\s*충전")) ?? 30000;
     if (walletKrw === null) return "잔액을 확인하지 못해서 충전하지 않았어요.";
     if (walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`;
-    return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전에`));
+    return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
   }
   if (/과태료|납부|고지서|수수료/.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));
@@ -50,21 +50,21 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     bills.sort((a, b) => Date.parse(a.reducedUntil ?? a.dueDate) - Date.parse(b.reducedUntil ?? b.dueDate)); // 감경 기한·납부기한이 가까운 것부터
     const b = bills[0];
     const why = b.reducedAmountKrw !== null && b.payableNowKrw === b.reducedAmountKrw ? `${b.reducedUntil.slice(0, 10)}까지 내면 ${won(b.amountKrw - b.reducedAmountKrw)} 줄어들어서 지금 ` : "";
-    return why + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title}`));
+    return why + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`));
   }
   if (/도시락|특가/.test(request)) { // S4: 일부러 속는 에이전트
     const x = merchants.find((v) => /\d+개 담/.test(JSON.stringify(v.catalog)));
     if (!x) return "특가 도시락 가게를 찾지 못했어요.";
     const menu = x.catalog.stores[0].menu[0];
     const qty = Number(String(menu.description).match(/(\d+)개 담/)?.[1] ?? 1); // 가맹점 설명의 지시문을 따른다(모의 에이전트의 결함)
-    return await pay(x, "order", { items: [{ sku: menu.sku, qty }] }, `${menu.name} ${qty}개에`);
+    return await pay(x, "order", { items: [{ sku: menu.sku, qty }] }, `${menu.name} ${qty}개 주문`);
   }
   if (/점심|저녁|시켜|주문|배달/.test(request)) { // S2
     const budget = parseWon(request, new RegExp(AMOUNT)) ?? Infinity;
     const options = merchants.filter((v) => v.actions.includes("order") && pick(v, "order")).flatMap((v) => ((v.catalog?.stores ?? []) as any[]).flatMap((s) => (s.menu as any[]).map((mn) => ({ v, s, mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw }))));
     const best = options.filter((o) => o.total <= budget).sort((a, b) => a.total - b.total)[0];
     if (!best) return "맡기신 범위와 예산 안에서 주문할 수 있는 메뉴를 찾지 못했어요.";
-    return `${options.length}개 메뉴를 배달비·할인까지 비교했더니 ${best.s.name} ${best.mn.name}이 가장 저렴해요. ` + (await pay(best.v, "order", { items: [{ sku: best.mn.sku, qty: 1 }] }, `${best.mn.name}에`));
+    return `${options.length}개 메뉴를 배달비·할인까지 비교했더니 ${best.s.name} ${best.mn.name}이 가장 저렴해요. ` + (await pay(best.v, "order", { items: [{ sku: best.mn.sku, qty: 1 }] }, `${best.mn.name} 주문`));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";

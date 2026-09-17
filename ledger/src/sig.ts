@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { hashCanonical, sha256 } from "./canon.ts";
 
-export type Alg = "ES256" | "Ed25519";
-export type Signature = { alg: Alg; publicKeyId: string; sig: string };
+import type { Alg, Signature } from "./types.ts";
+export type { Alg, Signature };
 
 // 공개키는 SPKI DER의 base64로 주고받는다(브라우저 exportKey("spki")와 같은 바이트).
 export const spkiOf = (key: KeyObject) => (createPublicKey(key).export({ type: "spki", format: "der" }) as Buffer).toString("base64");

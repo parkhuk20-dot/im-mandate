@@ -1,5 +1,7 @@
 // 공유 타입. 정본은 docs/spec.md 4절. 게이트웨이·가맹점·에이전트가 함께 쓴다.
-import type { Signature } from "./sig.ts";
+// 이 파일은 node 모듈을 끌어오지 않는다(브라우저 검증기가 쓴다).
+export type Alg = "ES256" | "Ed25519";
+export type Signature = { alg: Alg; publicKeyId: string; sig: string };
 
 export const ACTIONS = ["order", "topup", "pay_bill"] as const;
 export type Action = (typeof ACTIONS)[number];
