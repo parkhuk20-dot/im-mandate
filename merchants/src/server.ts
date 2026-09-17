@@ -14,7 +14,7 @@ const gatewayKeySpki = async () => (gatewayKey ??= ((await (await fetch(`${GATEW
 mkdirSync(dataDir, { recursive: true });
 const registry = allDefs().map((def) => {
   const m = createMerchant(def, { key: loadOrCreateKey(`${dataDir}/${def.merchantId}-key.pem`), gatewayKeySpki });
-  createServer(m.handle).listen(def.port, () => console.log(`[${def.merchantId}] http://127.0.0.1:${def.port} ${def.name} (모의)`));
+  createServer(m.handle).listen(def.port, "127.0.0.1", () => console.log(`[${def.merchantId}] http://127.0.0.1:${def.port} ${def.name} (모의)`));
   return m.entry(`http://127.0.0.1:${def.port}`);
 });
 writeFileSync(`${dataDir}/registry.json`, JSON.stringify(registry, null, 2) + "\n");

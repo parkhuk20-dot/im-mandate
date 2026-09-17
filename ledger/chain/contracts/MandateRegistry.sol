@@ -11,13 +11,18 @@ contract MandateRegistry {
     struct Mandate { uint8 status; uint256 updatedAt; address submitter; }
     mapping(bytes32 => Mandate) public mandates;
 
+    /// 쓰기는 배포자(모의: 게이트웨이)만. 아무나 남의 위임장 해시를 선점 등록하거나 묶음 ID를 선점하지 못한다. 실제라면 합의에 참여하는 기관들의 허용 목록이 된다.
+    address public immutable owner;
+    constructor() { owner = msg.sender; }
+    modifier onlyOwner() { require(msg.sender == owner, "not owner"); _; }
+
     event Anchored(bytes32 indexed batchId, bytes32 root, uint256 timestamp, address submitter);
     event MandateRegistered(bytes32 indexed mandateHash, uint256 timestamp, address submitter);
     event MandateRevoked(bytes32 indexed mandateHash, uint256 timestamp, address submitter);
 
     /// @param batchId sha256(utf8(batchId 문자열)) — 원장의 배치 ID를 32바이트로 고정한 값
     /// @param root    배치의 Merkle Root(sha256)
-    function anchor(bytes32 batchId, bytes32 root) external {
+    function anchor(bytes32 batchId, bytes32 root) external onlyOwner {
         require(root != bytes32(0), "root required");
         require(roots[batchId].root == bytes32(0), "batch already anchored");
         roots[batchId] = Anchor(root, block.timestamp, msg.sender);
@@ -25,17 +30,16 @@ contract MandateRegistry {
     }
 
     /// @param mandateHash sha256(canonical(위임장 core)). nonce가 들어 있어 해시에서 내용을 역산할 수 없다.
-    function register(bytes32 mandateHash) external {
+    function register(bytes32 mandateHash) external onlyOwner {
         require(mandates[mandateHash].status == 0, "mandate already registered");
         mandates[mandateHash] = Mandate(1, block.timestamp, msg.sender);
         emit MandateRegistered(mandateHash, block.timestamp, msg.sender);
     }
 
-    /// 철회는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수는 없다. 등록한 제출자만 철회한다(모의: 제출자는 게이트웨이 하나).
-    function revoke(bytes32 mandateHash) external {
+    /// 철회는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수는 없다. 
+    function revoke(bytes32 mandateHash) external onlyOwner {
         Mandate storage m = mandates[mandateHash];
         require(m.status == 1, "mandate not active");
-        require(m.submitter == msg.sender, "not submitter");
         m.status = 2;
         m.updatedAt = block.timestamp;
         emit MandateRevoked(mandateHash, block.timestamp, msg.sender);

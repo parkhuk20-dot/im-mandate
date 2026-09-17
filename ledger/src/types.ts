@@ -34,7 +34,7 @@ export type Receipt = ReceiptCore & { hash: string; gatewaySignature: Signature 
 export type StepUpReason = "OVER_AMOUNT" | "FIRST_TIME_MERCHANT" | "OUTSIDE_ACTIVE_HOURS";
 export type StepUpChallenge = {
   type: "im-mandate/stepup/v1"; paymentId: string; mandateId: string; merchantId: string; merchantName: string;
-  totalKrw: number; cartHash: string; reasons: StepUpReason[]; nonce: string; expiresAt: string;
+  totalKrw: number; creditKrw: number | null; cartHash: string; reasons: StepUpReason[]; nonce: string; expiresAt: string;
 };
 
 // 게이트웨이의 가맹점 등록부 한 줄. merchants 서버가 시작할 때 merchants/data/registry.json에 배열로 쓴다(공개 정보만).

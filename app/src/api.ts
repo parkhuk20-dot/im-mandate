@@ -6,15 +6,16 @@ import type { Evidence } from "../../ledger/src/verify.ts";
 const GW = import.meta.env.VITE_GATEWAY_URL ?? "http://127.0.0.1:8790";
 const AGENT = import.meta.env.VITE_AGENT_URL ?? "http://127.0.0.1:8795";
 
+// 은행 세션(x-session)은 게이트웨이에만 보낸다. 에이전트에는 앱-에이전트 토큰만 보낸다.
 async function call<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": "demo-session-u1" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": "demo-session-u1" } : { "x-app-token": import.meta.env.VITE_AGENT_APP_TOKEN ?? "demo-app-token" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.detail ?? j.error ?? `HTTP ${r.status}`);
   return j as T;
 }
 export type SignedMandate = MandateCore & { hash: string; userSignature: Signature };
 export type MandateView = { mandate: SignedMandate; status: "ACTIVE" | "REVOKED"; revokedAt: string | null; usedThisMonthKrw: number };
-export type Challenge = { type: string; paymentId: string; mandateId: string; merchantId: string; merchantName: string; totalKrw: number; cartHash: string; reasons: string[]; nonce: string; expiresAt: string };
+export type Challenge = { type: string; paymentId: string; mandateId: string; merchantId: string; merchantName: string; totalKrw: number; creditKrw: number | null; cartHash: string; reasons: string[]; nonce: string; expiresAt: string };
 export type CartView = { items: { name: string; unitPriceKrw: number; qty: number }[]; fees: { name: string; amountKrw: number }[]; discountKrw: number; totalKrw: number };
 export type StepUp = { challenge: Challenge; challengeHash: string; cart: CartView };
 export type Payment = { paymentId: string; mandateId: string; merchantId: string; merchantName: string | null; totalKrw: number; decision: "APPROVED" | "DENIED" | "STEP_UP_REQUIRED"; reason: string | null; createdAt: string };

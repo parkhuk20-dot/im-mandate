@@ -44,7 +44,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 공통: `hash = sha256(canonical(core))`(정본 직렬화는 im-guide `canon.ts`와 같다: 키 코드포인트 정렬, 공백 없음, `undefined` 제외). 서명은 **해시 hex 문자열의 UTF-8 바이트**에 한다. 서명 객체 `{ alg, publicKeyId, sig(base64) }`. `publicKeyId = "k_" + sha256(SPKI DER)[0:16]`.
 
-- 기기 키는 세션으로 인증된 사용자가 `POST /devices`로 등록한다(실제라면 은행 앱의 기기 등록 절차). 게이트웨이는 위임장에 실린 키가 아니라 **등록된 키**로 검증한다.
+- **첫** 기기 키는 세션으로 인증된 사용자가 `POST /devices`로 등록한다(실제라면 은행 앱의 본인확인·기기 등록 절차). **두 번째부터는** 이미 등록된 기기 키가 `{ type:"im-mandate/device-add/v1", principalId, publicKeySpki }`의 해시에 서명한 `authorizedBy`가 있어야 한다(없으면 403 `DEVICE_KEY_NOT_AUTHORIZED`). 세션만 훔친 공격자가 자기 키를 끼워 넣어 위임장 발급·단계 상승 승인을 할 수 없다. 게이트웨이는 위임장에 실린 키가 아니라 **등록된 키**로 검증한다.
 - 가맹점 공개키는 게이트웨이의 가맹점 등록부에 있다(실제라면 가맹점 계약). 등록부에 없는 가맹점은 `MERCHANT_UNKNOWN`.
 - ES256을 고른 이유: WebCrypto의 내보낼 수 없는 키를 모든 주요 브라우저가 지원한다.
 
@@ -112,7 +112,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 // POST /payments (에이전트)
 { "mandateId": "mnd_...", "cart": { /* Cart Mandate 전체 */ }, "idempotencyKey": "<8..128자>", "trace": [ { "tool": "get_quote", "args": { "merchantId": "delivery-mock" }, "argsHash": "...", "resultHash": "...", "at": "..." } ] }
 
-// 응답(HTTP 200, 세 결정 모두). 형식 오류는 400, 없는 위임장은 404이고 이때는 기록이 남지 않는다(귀속할 위임자가 없다).
+// 응답(HTTP 200, 세 결정 모두). 형식 오류는 400, 없는 위임장과 **다른 에이전트에게 발급된 위임장**은 404이고 이때는 기록이 남지 않는다(남의 원장에 거절 기록을 쌓게 두지 않는다).
 { "paymentId": "pay_...", "decision": "APPROVED", "recordId": "rec_...", "receipt": { /* 아래 영수증 */ } }
 { "paymentId": "pay_...", "decision": "DENIED", "recordId": "rec_...", "reason": "PER_TX_LIMIT" }
 { "paymentId": "pay_...", "decision": "STEP_UP_REQUIRED", "recordId": "rec_...", "stepUpReasons": ["FIRST_TIME_MERCHANT"], "expiresAt": "<+5분>" }
@@ -150,8 +150,8 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | ② | **체인**의 `status(mandateHash)`가 ACTIVE. DB 상태가 REVOKED여도 거절. 체인을 읽지 못하면 거절 | `MANDATE_REVOKED` / `MANDATE_NOT_ON_CHAIN` / `CHAIN_UNAVAILABLE` |
 | ③ | `validFrom <= now < validUntil` | `MANDATE_NOT_YET_VALID` / `MANDATE_EXPIRED` |
 | ④ | 가맹점이 등록부에 있고, `scope`의 지정 ID 또는 업종에 걸리며, `cart.action ∈ scope.actions`이고 그 가맹점이 그 동작을 하는 곳 | `MERCHANT_UNKNOWN` / `MERCHANT_NOT_ALLOWED` / `ACTION_NOT_ALLOWED` |
-| ⑤ | Cart 해시 재계산, 등록부 공개키로 `merchantSignature` 검증, 합계 재계산, 만료, `cartId` 재사용 | `CART_SIGNATURE_INVALID` / `CART_TOTAL_MISMATCH` / `CART_EXPIRED` / `CART_REPLAYED` |
-| ⑥ | `0 < totalKrw <= perTransactionKrw` | `INVALID_AMOUNT` / `PER_TX_LIMIT` |
+| ⑤ | Cart 해시 재계산, 등록부 공개키로 `merchantSignature` 검증, 합계 재계산, 만료, `cartId` 재사용 | `CART_SIGNATURE_INVALID` / `CART_TOTAL_MISMATCH` / `CART_CREDIT_INVALID` / `CART_EXPIRED` / `CART_REPLAYED` |
+| ⑥ | `0 < totalKrw`, 그리고 `max(totalKrw, creditKrw) <= perTransactionKrw` | `INVALID_AMOUNT` / `PER_TX_LIMIT` |
 | ⑦ | 같은 트랜잭션 안에서 `이번 달(KST) 승인 합계 + totalKrw <= monthlyKrw`, 자금원 잔액 확인 | `MONTHLY_LIMIT` / `INSUFFICIENT_FUNDS` |
 | ⑧ | 단계 상승 사유(`OVER_AMOUNT`, `FIRST_TIME_MERCHANT`, `OUTSIDE_ACTIVE_HOURS`)가 있으면 실행하지 않고 챌린지 발급 | `STEP_UP_REQUIRED`(거절 아님) |
 
@@ -159,7 +159,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 - ⑦의 월 합계는 `APPROVED`만 센다. 대기 중인 단계 상승은 예약하지 않는다. 승인 시점에 ①~⑦을 다시 돌리므로 동시 승인 두 건이 한도를 넘지 못한다(SQLite `BEGIN IMMEDIATE`로 직렬화).
 - 멱등키: 같은 `(agentId, idempotencyKey)` + 같은 본문(`mandateId` + `cart` 전체의 해시. `trace`는 비교하지 않는다) → 처음 저장된 응답을 그대로 돌려준다(차감 없음). 같은 키 + 다른 본문 → 409. 단계 상승이 처리된 뒤의 결과는 `GET /agent/payments/:id`로 읽는다.
 - 단계 상승 승인: 챌린지 해시에 대한 기기 서명 검증(`STEP_UP_SIGNATURE_INVALID`), 만료(`STEP_UP_EXPIRED`), 거절(`STEP_UP_DECLINED`), 이미 처리됨(409). 서명은 위임장의 `deviceKeyId`로 등록된 키로 검증하고, 챌린지의 `cartHash`·`totalKrw`가 실행될 Cart와 같은지도 본다. 잘못된 서명은 사용자의 거절이 아니므로 시도만 `STEP_UP` 기록으로 남기고 챌린지는 만료까지 대기 상태로 둔다. 만료·거절·재검증 실패는 그 결제를 `DENIED`로 끝낸다.
-- 철회: 체인 철회 → DB 철회. 체인이 응답하지 않아도 **DB는 철회한다**(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향이다). 이때 응답은 503이고, 다시 부르면 체인 철회를 재시도한다.
+- 철회: **DB 철회 → 체인 철회**(DB를 먼저 막아야 체인은 REVOKED인데 DB는 ACTIVE인 틈에 결제가 커밋되지 않는다). 체인이 응답하지 않아도 **DB는 철회한다**(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향이다). 이때 응답은 503이고, 다시 부르면 체인 철회를 재시도한다.
 - 자금원: `order` → 지갑, `pay_bill` → 연결계좌, `topup` → 연결계좌에서 `totalKrw` 차감 + 지갑에 `creditKrw` 적립. 한도는 `totalKrw` 기준.
 
 ## 6. API (게이트웨이, JSON, 본문 64KB 이하)
@@ -171,7 +171,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | 사용자 | `POST /devices` `{ alg:"ES256", publicKeySpki }` | 기기 키 등록 → `{ deviceKeyId }` |
 | 사용자 | `POST /mandates` `{ mandate }` | 등록된 기기 키로 서명 검증 → 체인 등록 → 저장(+`MANDATE_REGISTERED` 기록). 체인 실패 503(저장 안 함). 서명 불일치 400 `MANDATE_SIGNATURE_INVALID`, 미등록 기기 키 400 `DEVICE_KEY_UNKNOWN`, 중복 409 |
 | 사용자 | `GET /mandates` | 내 위임장 + 상태 + 이번 달 사용액 |
-| 사용자 | `POST /mandates/:id/revoke` | 체인 철회 → DB 철회. 멱등. 체인 실패 시 DB만 철회하고 503(5절) |
+| 사용자 | `POST /mandates/:id/revoke` | DB 철회 → 체인 철회. 멱등. 체인 실패 시 DB만 철회하고 503(5절) |
 | 사용자 | `GET /step-ups` · `POST /payments/:id/step-up` `{ approve, signature? }` | 대기 중인 확인 · 승인/거절 |
 | 사용자 | `GET /wallet` · `GET /payments` · `GET /payments/:id/evidence` | 잔액 · 이력 · 분쟁 증거 묶음 |
 | 사용자 | `POST /anchor` · `GET /records/:id/proof` | 묶음 앵커(시연은 수동) · 포함 증명 |
@@ -191,7 +191,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | 위임장 해시(bytes32)와 상태 `1=ACTIVE, 2=REVOKED`, 상태가 바뀐 블록 시각, 제출자 주소 | 위임장 본문(가맹점·한도·기간), 사용자·에이전트 ID |
 | 기록 묶음의 `batchKey`, Merkle Root, 시각, 제출자 주소 | 기록 본문, 금액, 가맹점명, 품목, 주소, 개별 leafHash |
 
-- `revoke`는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수가 없다. 등록한 제출자만 철회할 수 있다(남이 내 위임장을 철회시키는 것을 막는다).
+- `revoke`는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수가 없다. 쓰기(`register`·`revoke`·`anchor`)는 배포자(모의: 게이트웨이)만 할 수 있다. 아무나 남의 위임장 해시나 묶음 ID를 선점하지 못한다(남이 내 위임장을 철회시키는 것을 막는다).
 - 모의의 한계: 제출자는 게이트웨이(은행) 하나다. 실제라면 사용자가 직접 철회 트랜잭션을 낼 수 있어야 하고(은행이 철회를 늦추는 경우 대비), 합의 노드는 은행 밖 기관이 함께 운영해야 한다. 제안서에 이 한계를 쓴다.
 
 ## 8. 분쟁 판정
@@ -210,6 +210,8 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 ## 9. 에이전트
 
 도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: OpenAI Responses API + 구조화 출력(`OPENAI_MODEL`). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
+
+에이전트 서버(`/run`, `/resume`)는 127.0.0.1에만 열리고, 앱-에이전트 토큰(`x-app-token`)과 허용된 앱 출처(CORS)를 요구한다. 은행 세션은 에이전트에 주지 않는다.
 
 거절을 받으면 사유 코드를 쉬운 말로 바꿔 사용자에게 알린다(예: `PER_TX_LIMIT` → "한 번에 쓸 수 있는 금액(2만 원)을 넘어서 결제하지 않았어요").
 

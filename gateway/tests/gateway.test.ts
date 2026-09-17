@@ -110,7 +110,7 @@ test("범위: 범위 밖 가맹점·등록부에 없는 가맹점·허용 안 �
   const m3 = await t.issue({ scope: { merchantIds: [], categories: ["food_delivery"], actions: ["order", "topup"] } });
   assert.equal((await t.pay(m3.mandateId, t.quote("delivery-mock", { action: "topup", creditKrw: 1_000_000 }))).body.reason, "ACTION_NOT_ALLOWED"); // 배달 가맹점이 충전 Cart에 서명
   const other = await t.agent("POST", "/payments", { mandateId: gov.mandateId, cart: t.quote("gov-mock"), idempotencyKey: "other-agent-key-1", trace: [] }, "other-agent-token");
-  assert.equal(other.body.reason, "AGENT_MISMATCH");
+  assert.deepEqual([other.status, other.body.error], [404, "MANDATE_NOT_FOUND"]); // 남의 위임장은 없는 것과 같다(피해자 원장에 기록도 쌓이지 않는다)
   assert.equal((await t.pay("mnd_00000000-none", t.quote("gov-mock"))).status, 404);
   assert.deepEqual(await t.wallet(), START);
 }));

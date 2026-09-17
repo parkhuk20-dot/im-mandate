@@ -33,7 +33,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try { const key = await loadOrCreateDeviceKey(); await api.registerDevice(key.publicKeySpki); setDevice(key); setMerchants(await api.merchants()); }
-      catch (e) { setError(`기기 키를 등록하지 못했어요 (${(e as Error).message})`); }
+      catch (e) { setError(/기기 키의 서명/.test((e as Error).message) ? "이 사용자는 다른 브라우저의 기기 키로 이미 등록돼 있어요. 새 기기는 기존 기기의 서명이 있어야 추가됩니다. 시연을 처음부터 하려면 scripts/demo.sh를 다시 실행하세요." : `기기 키를 등록하지 못했어요 (${(e as Error).message})`); }
       await refresh();
     })();
     const id = setInterval(refresh, 3000);
@@ -177,7 +177,7 @@ function StepUpSheet({ s, device, onClose }: { s: StepUp; device: DeviceKey; onC
       <div className="sheet">
         <h2>이 결제를 허락할까요?</h2>
         <div><p className="muted">받는 곳</p><p className="big-amount" style={{ fontSize: 26 }}>{s.challenge.merchantName}</p></div>
-        <div><p className="muted">금액</p><p className="big-amount amount">{won(s.challenge.totalKrw)}</p></div>
+        <div><p className="muted">금액</p><p className="big-amount amount">{won(s.challenge.totalKrw)}</p>{s.challenge.creditKrw !== null && <p className="muted">모의 지역화폐 {won(s.challenge.creditKrw)} 충전</p>}</div>
         <div className="evidence"><div className="box">{s.cart.items.map((i, k) => <div className="check" key={k}><span>{i.name} × {i.qty}</span><span className="amount">{won(i.unitPriceKrw * i.qty)}</span></div>)}
           {s.cart.fees.map((f, k) => <div className="check" key={k}><span>{f.name}</span><span className="amount">{won(f.amountKrw)}</span></div>)}
           {s.cart.discountKrw > 0 && <div className="check"><span>할인</span><span className="amount">−{won(s.cart.discountKrw)}</span></div>}</div></div>

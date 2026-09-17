@@ -15,6 +15,10 @@ export type PolicyInput = {
 export type Verdict = { decision: Decision; reason: string | null; checks: Check[]; stepUpReasons: StepUpReason[]; fundingSource: FundingSource; monthKey: string };
 
 const kst = (iso: string) => new Date(Date.parse(iso) + 9 * 3600e3).toISOString(); // KST 벽시계를 UTC 표기로
+// 충전은 적립액(creditKrw)이 결제액보다 클 수 있다(할인 판매). 그 차이의 상한. 모의 값이며 실제라면 발행 회차별 할인율을 등록부에서 읽는다.
+export const MAX_TOPUP_DISCOUNT_PERCENT = 20;
+export const creditOk = (c: Pick<CartMandateCore, "action" | "totalKrw" | "creditKrw">) =>
+  c.action !== "topup" ? c.creditKrw === null : Number.isSafeInteger(c.creditKrw) && c.creditKrw! >= c.totalKrw && c.creditKrw! * (100 - MAX_TOPUP_DISCOUNT_PERCENT) <= c.totalKrw * 100;
 export const fundingOf = (action: Action): FundingSource => (action === "order" ? "wallet" : "account"); // topup·pay_bill은 연결계좌
 
 export function inScope(m: IntentMandateCore, merchant: MerchantEntry, action: Action): "MERCHANT_NOT_ALLOWED" | "ACTION_NOT_ALLOWED" | null {
@@ -41,8 +45,8 @@ export function evaluate(i: PolicyInput): Verdict {
     /* ② */ () => (i.chain === "UNAVAILABLE" ? "CHAIN_UNAVAILABLE" : i.chain === "UNKNOWN" ? "MANDATE_NOT_ON_CHAIN" : i.chain !== "ACTIVE" || i.dbStatus !== "ACTIVE" ? "MANDATE_REVOKED" : null),
     /* ③ */ () => (t < Date.parse(m.validFrom) ? "MANDATE_NOT_YET_VALID" : t >= Date.parse(m.validUntil) ? "MANDATE_EXPIRED" : null),
     /* ④ */ () => (!merchant ? "MERCHANT_UNKNOWN" : inScope(m, merchant, c.action)),
-    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : null),
-    /* ⑥ */ () => (!(Number.isSafeInteger(total) && total > 0) ? "INVALID_AMOUNT" : total > m.limits.perTransactionKrw ? "PER_TX_LIMIT" : null),
+    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : !creditOk(c) ? "CART_CREDIT_INVALID" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : null),
+    /* ⑥ */ () => (!(Number.isSafeInteger(total) && total > 0) ? "INVALID_AMOUNT" : Math.max(total, c.creditKrw ?? 0) > m.limits.perTransactionKrw ? "PER_TX_LIMIT" : null),
     /* ⑦ */ () => (i.monthlyUsedKrw + total > m.limits.monthlyKrw ? "MONTHLY_LIMIT" : i.balances[fundingSource] < total ? "INSUFFICIENT_FUNDS" : null),
   ];
   const checks: Check[] = [];

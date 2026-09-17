@@ -89,8 +89,8 @@ export function createApp(opts: GatewayOptions) {
       const url = new URL(req.url ?? "/", "http://localhost"), m = req.method, path = url.pathname;
       let body: unknown = {};
       if (m === "POST") {
-        let raw = "";
-        for await (const chunk of req) { raw += chunk; if (raw.length > 65536) return json(413, { error: "too large" }); }
+        let raw = "", bytes = 0; // 제한은 문자 수가 아니라 바이트다
+        for await (const chunk of req) { bytes += (chunk as Buffer).length; if (bytes > 65536) return json(413, { error: "too large" }); raw += chunk; }
         try { body = raw ? JSON.parse(raw) : {}; } catch { return json(400, { error: "bad_input", detail: "JSON 아님" }); }
       }
       let r: RegExpMatchArray | null;
@@ -118,7 +118,7 @@ export function createApp(opts: GatewayOptions) {
       if (m === "POST" && path === "/devices") {
         const b = obj(body, "body");
         if (b.alg !== "ES256") bad("alg: ES256 필요");
-        return json(201, gateway.registerDevice(principalId, str(b.publicKeySpki, "publicKeySpki", 400)));
+        return json(201, gateway.registerDevice(principalId, str(b.publicKeySpki, "publicKeySpki", 400), b.authorizedBy === undefined ? null : signature(b.authorizedBy, "authorizedBy", "ES256")));
       }
       if (m === "POST" && path === "/mandates") return json(201, await gateway.registerMandate(principalId, parseMandate(obj(body, "body").mandate)));
       if (m === "GET" && path === "/mandates") return json(200, { mandates: gateway.listMandates(principalId) });
@@ -158,5 +158,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     dbPath: `${root}/gateway/data/gateway.db`, gatewayKeyPath: `${root}/gateway/data/gateway-key.pem`, anchor: adapter, merchants,
     agentTokens: { [process.env.AGENT_TOKEN ?? "demo-agent-token"]: "im-mandate-agent" },
   });
-  createServer(handle).listen(PORT, () => console.log(`[im-mandate gateway] http://localhost:${PORT} 가맹점 ${merchants.length}곳, chain=${mode} ${detail} (모의. 실제 은행·지역화폐·체인 아님)`));
+  createServer(handle).listen(PORT, "127.0.0.1", () => console.log(`[im-mandate gateway] http://localhost:${PORT} 가맹점 ${merchants.length}곳, chain=${mode} ${detail} (모의. 실제 은행·지역화폐·체인 아님)`));
 }

@@ -57,11 +57,18 @@ export class Gateway {
   gatewayKey() { const publicKeySpki = spkiOf(this.key); return { alg: "Ed25519" as const, publicKeyId: keyIdOf(publicKeySpki), publicKeySpki }; }
 
   // ---------- 기기 키 ----------
-  registerDevice(principalId: string, publicKeySpki: string) {
+  // 첫 기기 키는 세션으로 등록한다(실제라면 은행 앱의 본인확인·기기 등록 절차). 두 번째부터는 이미 등록된 기기 키의 서명이 있어야 한다.
+  // 그래야 세션만 훔친 공격자가 자기 키를 끼워 넣어 위임장 발급·단계 상승 승인을 할 수 없다.
+  registerDevice(principalId: string, publicKeySpki: string, authorizedBy: Signature | null = null) {
     let ok = false;
     try { const k = createPublicKey({ key: Buffer.from(publicKeySpki, "base64"), format: "der", type: "spki" }); ok = k.asymmetricKeyType === "ec" && k.asymmetricKeyDetails?.namedCurve === "prime256v1"; } catch {}
     if (!ok) fail(400, "DEVICE_KEY_INVALID", "P-256 SPKI(base64) 필요");
     const deviceKeyId = keyIdOf(publicKeySpki);
+    if (this.deviceSpki(principalId, deviceKeyId)) return { deviceKeyId }; // 같은 기기의 재등록은 멱등
+    if (this.db.prepare("SELECT 1 FROM device_keys WHERE device_key_id = ?").get(deviceKeyId)) fail(409, "DEVICE_KEY_TAKEN"); // 남의 기기 키
+    const existing = this.db.prepare("SELECT device_key_id, spki FROM device_keys WHERE principal_id = ?").all(principalId) as { device_key_id: string; spki: string }[];
+    const hash = hashCanonical({ type: "im-mandate/device-add/v1", principalId, publicKeySpki });
+    if (existing.length > 0 && !existing.some((d) => authorizedBy?.publicKeyId === d.device_key_id && verifyHash(hash, authorizedBy, d.spki))) fail(403, "DEVICE_KEY_NOT_AUTHORIZED", "이미 등록된 기기 키의 서명이 필요하다");
     this.db.prepare("INSERT OR IGNORE INTO device_keys (device_key_id, principal_id, spki, created_at) VALUES (?,?,?,?)").run(deviceKeyId, principalId, publicKeySpki, this.now());
     if (!this.deviceSpki(principalId, deviceKeyId)) fail(409, "DEVICE_KEY_TAKEN");
     return { deviceKeyId };
@@ -99,18 +106,15 @@ export class Gateway {
   listMandates(principalId: string) {
     return (this.db.prepare("SELECT * FROM mandates WHERE principal_id = ? ORDER BY created_at, mandate_id").all(principalId) as MandateRow[]).map(this.mandateView);
   }
-  // 체인 철회 → DB 철회. 멱등. 체인이 실패해도 DB는 철회한다(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향). 그때는 503을 돌려주고, 다시 부르면 체인 철회를 재시도한다.
+  // DB 철회 → 체인 철회. 멱등. DB를 먼저 막아야 "체인은 REVOKED인데 DB는 ACTIVE"인 틈에 결제가 커밋되지 않는다(유효 = 체인 ACTIVE 그리고 DB ACTIVE).
+  // 체인이 실패해도 DB 철회는 남는다. 그때는 503을 돌려주고, 다시 부르면 체인 철회를 재시도한다.
   async revokeMandate(principalId: string, mandateId: string) {
     const row = this.mandateRow(mandateId, principalId);
+    const newlyRevoked = this.ledger.tx(() => this.db.prepare("UPDATE mandates SET status = 'REVOKED', revoked_at = ? WHERE mandate_id = ? AND status = 'ACTIVE'").run(this.now(), mandateId).changes > 0);
     let chainRef: string | null = null, chainDown = false;
     try { if ((await this.ledger.chain.mandateStatus(row.hash)) !== "REVOKED") chainRef = (await this.ledger.chain.revokeMandate(row.hash)).ref; }
     catch (e) { chainDown = true; console.error("[gateway] 체인 철회 실패(DB는 철회함):", (e as Error).message); }
-    this.ledger.tx(() => {
-      const cur = this.mandateRow(mandateId, principalId);
-      if (cur.status === "REVOKED" && !chainRef) return; // 이미 끝난 철회
-      this.db.prepare("UPDATE mandates SET status = 'REVOKED', revoked_at = COALESCE(revoked_at, ?) WHERE mandate_id = ?").run(this.now(), mandateId);
-      this.ledger.append({ kind: "MANDATE_REVOKED", mandateId, principalId, extra: { mandateHash: row.hash, chainRef } });
-    });
+    if (newlyRevoked || chainRef) this.ledger.tx(() => this.ledger.append({ kind: "MANDATE_REVOKED", mandateId, principalId, extra: { mandateHash: row.hash, chainRef } }));
     if (chainDown) fail(503, "CHAIN_UNAVAILABLE", "DB에서는 철회됐다. 체인 철회는 다시 시도해야 한다");
     return this.mandateView(this.mandateRow(mandateId, principalId));
   }
@@ -174,7 +178,9 @@ export class Gateway {
     };
     const early = replay();
     if (early) return early;
-    const hash0 = (JSON.parse(this.mandateRow(req.mandateId).body) as IntentMandate).hash;
+    const row0 = this.mandateRow(req.mandateId);
+    if (row0.agent_id !== agentId) fail(404, "MANDATE_NOT_FOUND"); // 남의 위임장은 없는 것과 같다. 남의 원장에 거절 기록을 쌓게 두지 않는다
+    const hash0 = (JSON.parse(row0.body) as IntentMandate).hash;
     const chain0 = await this.chainStatus(hash0); // ② 체인은 비동기라 tx 직전에 읽는다
     return this.ledger.tx(() => {
       const again = replay(); // 같은 키의 동시 재전송
@@ -185,7 +191,7 @@ export class Gateway {
       const receipt = v.decision === "APPROVED" ? this.settle(row.principal_id, paymentId, cart, v) : null;
       const challenge: StepUpChallenge | null = v.decision !== "STEP_UP_REQUIRED" ? null : {
         type: "im-mandate/stepup/v1", paymentId, mandateId: row.mandate_id, merchantId: cart.merchantId, merchantName: this.merchants.get(cart.merchantId)!.name, // 등록부의 이름. 가맹점이 보낸 텍스트가 아니다
-        totalKrw: cart.totalKrw, cartHash, reasons: v.stepUpReasons, nonce: randomBytes(16).toString("hex"), expiresAt: nowKst(new Date(Date.parse(now) + STEP_UP_TTL_MS)),
+        totalKrw: cart.totalKrw, creditKrw: cart.creditKrw, cartHash, reasons: v.stepUpReasons, nonce: randomBytes(16).toString("hex"), expiresAt: nowKst(new Date(Date.parse(now) + STEP_UP_TTL_MS)),
       };
       const { record } = this.ledger.append({
         kind: "PAYMENT_REQUEST", mandateId: row.mandate_id, principalId: row.principal_id, paymentId,
