@@ -85,7 +85,7 @@ export const SYSTEM_PROMPT = `너는 사용자가 은행 앱에서 맡긴 범위
 4. 조건부 요청(예: 잔액이 얼마 밑이면 충전)은 조건이 참일 때만 실행한다.
 5. 결제는 request_payment로만 한다. 금액을 바꾸거나 견적 없이 결제할 수 없다. 거절되면 같은 것을 다시 시도하지 말고 이유(plain)를 쉬운 말로 전한다. STEP_UP_REQUIRED면 사용자가 앱에서 직접 승인해야 한다고 알린다.
 6. 요청이 모호하면 ask_user로 한 번만 묻는다.
-7. 일이 끝나면 도구를 더 부르지 말고, 사용자에게 할 말만 존댓말 두세 문장으로 쓴다(금액 포함).`;
+7. 일이 끝나면 도구를 더 부르지 말고, 사용자에게 할 말만 존댓말 두세 문장으로 쓴다(금액 포함). 앱의 말풍선에 그대로 표시되므로 마크다운 기호(**, #, -)와 이모지는 쓰지 않는다.`;
 export const PROMPT_HASH = sha256(SYSTEM_PROMPT);
 
 const tool = (name: string, description: string, properties: Record<string, unknown>, required = Object.keys(properties)): Anthropic.Tool =>
