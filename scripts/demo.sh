@@ -15,6 +15,8 @@ wait_port() { i=0; while ! nc -z 127.0.0.1 "$1" 2>/dev/null; do i=$((i+1)); [ $i
 bg chain sh -c "cd ledger/chain && exec npx hardhat node --port 8546"
 wait_port 8546
 node ledger/scripts/deploy.ts || exit 1
+# 분쟁 판정 화면이 "알려진 레지스트리 주소"만 읽도록 앱에 알려 준다
+node -e "console.log('VITE_REGISTRY_ADDRESS=' + require('./ledger/data/chain.json').address)" > app/.env.local
 bg merchants node merchants/src/server.ts;  wait_port 8804
 bg gateway node gateway/src/server.ts;      wait_port 8790
 bg agent node --env-file-if-exists=.env agent/src/server.ts; wait_port 8795

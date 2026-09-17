@@ -107,15 +107,24 @@ export class Gateway {
     return (this.db.prepare("SELECT * FROM mandates WHERE principal_id = ? ORDER BY created_at, mandate_id").all(principalId) as MandateRow[]).map(this.mandateView);
   }
   // DB 철회 → 체인 철회. 멱등. DB를 먼저 막아야 "체인은 REVOKED인데 DB는 ACTIVE"인 틈에 결제가 커밋되지 않는다(유효 = 체인 ACTIVE 그리고 DB ACTIVE).
-  // 체인이 실패해도 DB 철회는 남는다. 그때는 503을 돌려주고, 다시 부르면 체인 철회를 재시도한다.
+  // 철회는 기록보다 먼저다: 기록 쓰기가 실패해도 철회는 하고 500을 돌려준다. 다시 부르면 빠진 기록을 채운다. 체인이 실패하면 503이고 다시 부르면(또는 그 위임장으로 결제 요청이 오면) 체인 철회를 재시도한다.
   async revokeMandate(principalId: string, mandateId: string) {
     const row = this.mandateRow(mandateId, principalId);
-    const newlyRevoked = this.ledger.tx(() => this.db.prepare("UPDATE mandates SET status = 'REVOKED', revoked_at = ? WHERE mandate_id = ? AND status = 'ACTIVE'").run(this.now(), mandateId).changes > 0);
+    const setRevoked = () => this.db.prepare("UPDATE mandates SET status = 'REVOKED', revoked_at = ? WHERE mandate_id = ? AND status = 'ACTIVE'").run(this.now(), mandateId);
+    let recordFailed = false;
+    try {
+      this.ledger.tx(() => {
+        setRevoked();
+        if (!this.db.prepare("SELECT 1 FROM records WHERE kind = 'MANDATE_REVOKED' AND mandate_id = ?").get(mandateId))
+          this.ledger.append({ kind: "MANDATE_REVOKED", mandateId, principalId, extra: { mandateHash: row.hash } });
+      });
+    } catch (e) { recordFailed = true; console.error("[gateway] 철회 기록 실패(철회는 진행):", (e as Error).message); this.ledger.tx(setRevoked); }
     let chainRef: string | null = null, chainDown = false;
     try { if ((await this.ledger.chain.mandateStatus(row.hash)) !== "REVOKED") chainRef = (await this.ledger.chain.revokeMandate(row.hash)).ref; }
     catch (e) { chainDown = true; console.error("[gateway] 체인 철회 실패(DB는 철회함):", (e as Error).message); }
-    if (newlyRevoked || chainRef) this.ledger.tx(() => this.ledger.append({ kind: "MANDATE_REVOKED", mandateId, principalId, extra: { mandateHash: row.hash, chainRef } }));
+    if (chainRef) try { this.ledger.tx(() => this.ledger.append({ kind: "MANDATE_REVOKE_ANCHORED", mandateId, principalId, extra: { mandateHash: row.hash, chainRef } })); } catch { recordFailed = true; }
     if (chainDown) fail(503, "CHAIN_UNAVAILABLE", "DB에서는 철회됐다. 체인 철회는 다시 시도해야 한다");
+    if (recordFailed) throw new Error("철회는 됐지만 기록을 남기지 못했다. 다시 시도하면 기록을 채운다");
     return this.mandateView(this.mandateRow(mandateId, principalId));
   }
 
@@ -181,7 +190,9 @@ export class Gateway {
     const row0 = this.mandateRow(req.mandateId);
     if (row0.agent_id !== agentId) fail(404, "MANDATE_NOT_FOUND"); // 남의 위임장은 없는 것과 같다. 남의 원장에 거절 기록을 쌓게 두지 않는다
     const hash0 = (JSON.parse(row0.body) as IntentMandate).hash;
-    const chain0 = await this.chainStatus(hash0); // ② 체인은 비동기라 tx 직전에 읽는다
+    let chain0 = await this.chainStatus(hash0); // ② 체인은 비동기라 tx 직전에 읽는다
+    // 자가 복구: DB는 철회됐는데 체인이 아직 ACTIVE면(체인 장애 중 철회) 지금 체인 철회를 끝낸다. 그래야 DB만 되돌려 되살릴 수 없다.
+    if (row0.status === "REVOKED" && chain0 === "ACTIVE") chain0 = await this.ledger.chain.revokeMandate(hash0).then(() => "REVOKED" as const, () => chain0);
     return this.ledger.tx(() => {
       const again = replay(); // 같은 키의 동시 재전송
       if (again) return again;

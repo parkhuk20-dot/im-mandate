@@ -283,9 +283,10 @@ test("인증 경계: 에이전트 토큰으로 사용자 경로 401, 세션으�
   assert.equal(am.length, 1); assert.equal(am[0].mandateId, m.mandateId); assert.equal(am[0].principalId, undefined);
   const ms = await t.call("GET", "/merchants", undefined, {});
   assert.equal(ms.status, 200); assert.equal(ms.body.merchants.length, 4); assert.equal(ms.body.merchants[0].publicKeySpki, undefined);
-  const pre = await t.call("OPTIONS", "/mandates", undefined, {});
-  assert.equal(pre.status, 204); assert.equal(pre.headers.get("access-control-allow-origin"), "*"); assert.equal(pre.headers.get("access-control-allow-headers"), "content-type,x-session");
-  assert.equal(ms.headers.get("access-control-allow-origin"), "*");
+  const pre = await t.call("OPTIONS", "/mandates", undefined, { origin: "http://127.0.0.1:5183" }); // 허용한 앱 출처에만 CORS를 연다
+  assert.equal(pre.status, 204); assert.equal(pre.headers.get("access-control-allow-origin"), "http://127.0.0.1:5183"); assert.equal(pre.headers.get("access-control-allow-headers"), "content-type,x-session");
+  assert.equal((await t.call("OPTIONS", "/mandates", undefined, { origin: "https://evil.example" })).headers.get("access-control-allow-origin"), null);
+  assert.equal(ms.headers.get("access-control-allow-origin"), null);
   assert.equal((await t.user("POST", "/devices", { alg: "ES256", publicKeySpki: "AAAA" })).status, 400);
 }));
 

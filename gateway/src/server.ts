@@ -78,11 +78,14 @@ function parsePayment(raw: unknown): PaymentRequest {
   return { mandateId: str(b.mandateId, "mandateId", 100), cart: parseCart(b.cart), idempotencyKey: str(b.idempotencyKey, "idempotencyKey", 128, 8), trace: parseTrace(b.trace) };
 }
 
-const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,x-session", "access-control-allow-methods": "GET,POST,OPTIONS" };
+// CORS는 허용한 앱 출처에만 연다(기본: 시연 앱). 아무 웹페이지나 사용자의 세션으로 조회·철회를 부르지 못한다.
+const ORIGINS = (process.env.APP_ORIGINS ?? "http://127.0.0.1:5183,http://localhost:5183").split(",");
+const corsFor = (origin: string) => ({ ...(ORIGINS.includes(origin) ? { "access-control-allow-origin": origin, vary: "origin" } : {}), "access-control-allow-headers": "content-type,x-session", "access-control-allow-methods": "GET,POST,OPTIONS" });
 
 export function createApp(opts: GatewayOptions) {
   const gateway = new Gateway(opts);
   async function handle(req: IncomingMessage, res: ServerResponse) {
+    const CORS = corsFor(String(req.headers.origin ?? ""));
     const json = (code: number, body: unknown) => { res.writeHead(code, { "content-type": "application/json", ...CORS }); res.end(JSON.stringify(body)); };
     try {
       if (req.method === "OPTIONS") { res.writeHead(204, CORS); return res.end(); }

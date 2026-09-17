@@ -1,7 +1,7 @@
 // 분쟁 판정 검증기(docs/spec.md 8절). 게이트웨이를 믿지 않는다: 증거 묶음의 해시·서명·포함 증명을 전부 다시 계산하고, 루트는 체인에서 직접 읽는다.
 // WebCrypto와 fetch만 쓴다(node 모듈 없음) → 브라우저(app)와 node(scripts/verify-evidence.ts)가 같은 파일을 돌린다.
 // 법적 책임을 판단하지 않는다. "증거가 가리키는 것"만 분류한다. 모의다.
-import { inScope, stepUpReasonsOf } from "../../gateway/src/policy.ts";
+import { creditOk, inScope, stepUpReasonsOf } from "../../gateway/src/policy.ts";
 import type { CartMandate, IntentMandate, MerchantEntry, Receipt } from "./types.ts";
 
 export type Verdict = "OK" | "BLOCKED" | "MISMATCH" | "TAMPERED" | "SCOPE_VIOLATION" | "PENDING";
@@ -21,7 +21,8 @@ export type Evidence = {
   receipt: Receipt | null; gatewayKey: { publicKeySpki: string };
 };
 // 체인 읽기는 주입한다. 읽을 수 없으면 예외를 던진다.
-export type ChainReader = { root(ref: string, batchId: string): Promise<string | null>; mandateStatus?(ref: string, mandateHash: string): Promise<string> };
+// mandateStatus의 revokedAt: 체인이 철회를 기록한 시각(ISO). 읽을 수 있는 체인만 준다.
+export type ChainReader = { root(ref: string, batchId: string): Promise<string | null>; mandateStatus?(ref: string, mandateHash: string): Promise<{ status: string; revokedAt?: string }> };
 
 // ---------- 해시·서명(WebCrypto) ----------
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -92,8 +93,8 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
   const c = await verifyDoc(recordCart as unknown as Record<string, any>, "merchantSignature", ev.merchantKey?.publicKeySpki);
   const cartOk = add("장바구니: 가맹점 서명(금액·품목이 가맹점이 확약한 그대로)", c.sigOk && c.recomputed === req.cartHash && recordCart.totalKrw === req.totalKrw, c.sigOk ? undefined : "가맹점이 서명한 내용과 다르다") === true;
 
-  let chainMandateStatus: string | null = null;
-  if (anchorRef && chain.mandateStatus) { try { chainMandateStatus = await chain.mandateStatus(anchorRef, ev.mandate.hash); add(`위임장: 체인의 현재 상태 ${chainMandateStatus}`, chainMandateStatus !== "UNKNOWN"); } catch { add("위임장: 체인의 현재 상태", null, "체인을 읽지 못함"); } }
+  let chainMandateStatus: string | null = null, chainRevokedAt: string | undefined;
+  if (anchorRef && chain.mandateStatus) { try { ({ status: chainMandateStatus, revokedAt: chainRevokedAt } = await chain.mandateStatus(anchorRef, ev.mandate.hash)); add(`위임장: 체인의 현재 상태 ${chainMandateStatus}`, chainMandateStatus !== "UNKNOWN", "체인에 등록된 적이 없는 위임장이다"); } catch { add("위임장: 체인의 현재 상태", null, "체인을 읽지 못함"); } }
 
   const final = stepUp ?? req, decision = final.decision as string, reason = (final.reason as string | null) ?? null;
   if (ev.receipt) {
@@ -107,7 +108,11 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
     const mk = ev.merchantKey, t = Date.parse(req.createdAt), md = ev.mandate;
     const scope = mk?.category && mk.actions ? inScope(md, mk as MerchantEntry, recordCart.action) : "MERCHANT_UNKNOWN";
     scopeOk = add("범위: 가맹점·동작", scope === null, scope ?? undefined) === true && scopeOk;
-    scopeOk = add("범위: 1회 한도", recordCart.totalKrw > 0 && recordCart.totalKrw <= md.limits.perTransactionKrw, `${recordCart.totalKrw} / ${md.limits.perTransactionKrw}`) === true && scopeOk;
+    scopeOk = add("범위: 1회 한도(결제액과 적립액 중 큰 쪽)", recordCart.totalKrw > 0 && Math.max(recordCart.totalKrw, recordCart.creditKrw ?? 0) <= md.limits.perTransactionKrw, `${Math.max(recordCart.totalKrw, recordCart.creditKrw ?? 0)} / ${md.limits.perTransactionKrw}`) === true && scopeOk;
+    scopeOk = add("범위: 충전 적립액이 결제액과 맞는다", creditOk(recordCart), `결제 ${recordCart.totalKrw} / 적립 ${recordCart.creditKrw}`) === true && scopeOk;
+    // 철회: 승인 기록보다 앞선 철회 기록이 있거나, 체인의 철회 시각이 승인보다 앞서거나, 체인에 등록된 적이 없으면 은행이 철회·등록을 무시하고 승인한 것이다.
+    const revokedBefore = ev.records.some((x) => x.kind === "MANDATE_REVOKED" && x.seq < final.seq) || (chainRevokedAt !== undefined && Date.parse(chainRevokedAt) <= Date.parse(final.createdAt));
+    scopeOk = add("범위: 승인 시점에 위임이 철회되지 않았다", !revokedBefore && chainMandateStatus !== "UNKNOWN", revokedBefore ? "철회된 뒤에 승인됐다" : "체인에 등록되지 않은 위임장으로 승인됐다") === true && scopeOk;
     scopeOk = add("범위: 유효 기간", t >= Date.parse(md.validFrom) && t < Date.parse(md.validUntil)) === true && scopeOk;
     scopeOk = add("범위: 에이전트", req.agentId === md.agentId) === true && scopeOk;
     // 처음 보는 가맹점 여부는 이 묶음만으로 다시 셀 수 없다. 금액·시간대는 다시 계산하고, 기록된 사유와 합친다.
@@ -127,16 +132,22 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
 // ---------- 체인 읽기(EVM JSON-RPC, fetch만) ----------
 const EVM_REF = /^evm:(\d+):(0x[0-9a-fA-F]{40}):/;
 export const ROOTS_SELECTOR = "0xae6dead7", STATUS_SELECTOR = "0x52ad0d5e"; // canon.ts와 같은 값(tests/evm.test.ts가 ethers로 대조)
-export function evmReader(rpcUrl: string): ChainReader {
+export const MANDATES_SELECTOR = "0x01e07972"; // keccak256("mandates(bytes32)")[0:4]
+// expectedAddress: 검증자가 미리 알고 있는 레지스트리 주소. 주면, 증거가 다른 컨트랙트를 가리킬 때 읽지 않는다(은행이 고른 컨트랙트를 믿지 않는다).
+export function evmReader(rpcUrl: string, expectedAddress?: string): ChainReader {
   const call = async (ref: string, data: string) => {
     const m = ref.match(EVM_REF);
     if (!m) throw new Error("EVM 앵커 참조가 아니다");
+    if (expectedAddress && m[2]!.toLowerCase() !== expectedAddress.toLowerCase()) throw new Error(`증거가 가리키는 컨트랙트(${m[2]})가 알려진 레지스트리(${expectedAddress})와 다르다`);
     const rpc = async (method: string, params: unknown[]) => { const j = (await (await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as { result?: string; error?: { message: string } }; if (j.error) throw new Error(j.error.message); return j.result as string; };
     if (Number(await rpc("eth_chainId", [])) !== Number(m[1])) throw new Error("chainId가 다르다");
     return rpc("eth_call", [{ to: m[2], data }, "latest"]);
   };
   return {
     root: async (ref, batchId) => { const w = (await call(ref, ROOTS_SELECTOR + (await sha256Hex(batchId)))).slice(2, 66); return /^0*$/.test(w) ? null : w; },
-    mandateStatus: async (ref, hash) => ["UNKNOWN", "ACTIVE", "REVOKED"][Number(BigInt(await call(ref, STATUS_SELECTOR + hash)))] ?? "UNKNOWN",
+    mandateStatus: async (ref, hash) => { // mandates(hash) → (uint8 status, uint256 updatedAt, address submitter)
+      const out = (await call(ref, MANDATES_SELECTOR + hash)).slice(2), status = ["UNKNOWN", "ACTIVE", "REVOKED"][Number(BigInt("0x" + out.slice(0, 64)))] ?? "UNKNOWN";
+      return { status, ...(status === "REVOKED" ? { revokedAt: new Date(Number(BigInt("0x" + out.slice(64, 128))) * 1000).toISOString() } : {}) };
+    },
   };
 }

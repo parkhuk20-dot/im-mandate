@@ -12,7 +12,7 @@ type Result = Awaited<ReturnType<typeof verifyEvidence>>;
 export function Dispute({ payment, onClose }: { payment: Payment; onClose: () => void }) {
   const [ev, setEv] = useState<Evidence | null>(null), [res, setRes] = useState<Result | null>(null), [msg, setMsg] = useState<string | null>(null);
   const load = useCallback(async () => {
-    try { const e = await api.evidence(payment.paymentId); setEv(e); setRes(await verifyEvidence(e, evmReader("/rpc"))); } catch (e) { setMsg((e as Error).message); }
+    try { const e = await api.evidence(payment.paymentId); setEv(e); setRes(await verifyEvidence(e, evmReader("/rpc", import.meta.env.VITE_REGISTRY_ADDRESS))); } catch (e) { setMsg((e as Error).message); }
   }, [payment.paymentId]);
   useEffect(() => { void load(); }, [load]);
   const anchorAndRetry = async () => { setMsg(null); try { await api.anchor(); } catch (e) { setMsg(`앵커 실패 (${(e as Error).message})`); } await load(); };

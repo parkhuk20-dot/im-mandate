@@ -133,7 +133,8 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | kind | 언제 | 고유 필드 |
 |---|---|---|
 | `MANDATE_REGISTERED` | 위임장 등록 | `mandateHash`, `chainRef` |
-| `MANDATE_REVOKED` | 철회 | `mandateHash`, `chainRef` |
+| `MANDATE_REVOKED` | 철회(DB 상태 변경과 같은 트랜잭션) | `mandateHash` |
+| `MANDATE_REVOKE_ANCHORED` | 체인 철회가 끝났을 때 | `mandateHash`, `chainRef` |
 | `PAYMENT_REQUEST` | `POST /payments` 매번(거절 포함) | `agentId`, `idempotencyKeyHash`, `mandateHash`, `merchantId`, `action`, `totalKrw`, `cartHash`(제출된 Cart를 게이트웨이가 다시 계산한 해시), `cart`, `checks[{step, ok, code?}]`, `decision`, `reason`, `stepUpReasons`, `fundingSource`, `monthKey`, `trace`, `challengeHash`(단계 상승 시), `receiptHash`(승인 시) |
 | `STEP_UP` | 단계 상승 응답 | `challengeHash`, `userSignature`, `decision`, `reason`, `checks`, `receiptHash`(승인 시) |
 
@@ -159,7 +160,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 - ⑦의 월 합계는 `APPROVED`만 센다. 대기 중인 단계 상승은 예약하지 않는다. 승인 시점에 ①~⑦을 다시 돌리므로 동시 승인 두 건이 한도를 넘지 못한다(SQLite `BEGIN IMMEDIATE`로 직렬화).
 - 멱등키: 같은 `(agentId, idempotencyKey)` + 같은 본문(`mandateId` + `cart` 전체의 해시. `trace`는 비교하지 않는다) → 처음 저장된 응답을 그대로 돌려준다(차감 없음). 같은 키 + 다른 본문 → 409. 단계 상승이 처리된 뒤의 결과는 `GET /agent/payments/:id`로 읽는다.
 - 단계 상승 승인: 챌린지 해시에 대한 기기 서명 검증(`STEP_UP_SIGNATURE_INVALID`), 만료(`STEP_UP_EXPIRED`), 거절(`STEP_UP_DECLINED`), 이미 처리됨(409). 서명은 위임장의 `deviceKeyId`로 등록된 키로 검증하고, 챌린지의 `cartHash`·`totalKrw`가 실행될 Cart와 같은지도 본다. 잘못된 서명은 사용자의 거절이 아니므로 시도만 `STEP_UP` 기록으로 남기고 챌린지는 만료까지 대기 상태로 둔다. 만료·거절·재검증 실패는 그 결제를 `DENIED`로 끝낸다.
-- 철회: **DB 철회 → 체인 철회**(DB를 먼저 막아야 체인은 REVOKED인데 DB는 ACTIVE인 틈에 결제가 커밋되지 않는다). 체인이 응답하지 않아도 **DB는 철회한다**(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향이다). 이때 응답은 503이고, 다시 부르면 체인 철회를 재시도한다.
+- 철회: **DB 철회 → 체인 철회**(DB를 먼저 막아야 체인은 REVOKED인데 DB는 ACTIVE인 틈에 결제가 커밋되지 않는다). 기록 쓰기가 실패해도, 체인이 응답하지 않아도 **DB는 철회한다**(기록 실패는 500, 체인 실패는 503. 다시 부르면 빠진 기록과 체인 철회를 채운다. 그 위임장으로 결제 요청이 와도 게이트웨이가 체인 철회를 스스로 재시도한다)(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향이다). 이때 응답은 503이고, 다시 부르면 체인 철회를 재시도한다.
 - 자금원: `order` → 지갑, `pay_bill` → 연결계좌, `topup` → 연결계좌에서 `totalKrw` 차감 + 지갑에 `creditKrw` 적립. 한도는 `totalKrw` 기준.
 
 ## 6. API (게이트웨이, JSON, 본문 64KB 이하)
@@ -205,13 +206,13 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | 3 | 기록의 `decision`이 `DENIED` | **범위 밖이라 차단됨**(사유 코드 표시. `CART_*` 사유는 2로 분류) |
 | 4 | `APPROVED`이고, 위임장 범위(가맹점·동작·1회 한도·기간·에이전트)를 검증기가 다시 계산해도 허용되며, 단계 상승 대상이면 사용자 기기 서명이 기록에 있다 | **범위 안 정상 실행**. 아니면 **범위 밖 실행 의심**(은행이 규칙을 어기고 승인한 경우를 가리킨다) |
 
-`merchantKey`에는 등록부의 `name`·`category`·`actions`도 실린다(범위 재계산용). 월 누적과 잔액은 묶음 하나로는 다시 셀 수 없어 게이트웨이의 검사 결과를 표시만 한다. 앵커 전 기록은 "아직 앵커되지 않음"으로 표시하고 판정을 보류한다. 화면은 법적 책임을 단정하지 않고 "증거가 가리키는 것"이라고 쓴다.
+`merchantKey`에는 등록부의 `name`·`category`·`actions`도 실린다(범위 재계산용). 월 누적과 잔액은 묶음 하나로는 다시 셀 수 없어 게이트웨이의 검사 결과를 표시만 한다. 승인된 결제는 **철회 시점**도 본다: 승인 기록보다 앞선 `MANDATE_REVOKED` 기록이 있거나, 체인의 철회 시각(`mandates(hash).updatedAt`)이 승인보다 앞서거나, 체인에 등록된 적이 없으면 "범위 밖 실행 의심"이다. 충전 적립액 검사(`creditOk`)와 1회 한도(결제액·적립액 중 큰 쪽)도 다시 계산한다. 검증자는 레지스트리 주소를 미리 알고 있어야 하며(`evmReader(rpcUrl, expectedAddress)`), 증거가 다른 컨트랙트를 가리키면 읽지 않는다. 앵커 전 기록은 "아직 앵커되지 않음"으로 표시하고 판정을 보류한다. 화면은 법적 책임을 단정하지 않고 "증거가 가리키는 것"이라고 쓴다.
 
 ## 9. 에이전트
 
 도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: OpenAI Responses API + 구조화 출력(`OPENAI_MODEL`). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
 
-에이전트 서버(`/run`, `/resume`)는 127.0.0.1에만 열리고, 앱-에이전트 토큰(`x-app-token`)과 허용된 앱 출처(CORS)를 요구한다. 은행 세션은 에이전트에 주지 않는다.
+에이전트 서버(`/run`, `/resume`)는 127.0.0.1에만 열리고, 앱-에이전트 토큰(`x-app-token`)과 허용된 앱 출처(CORS)를 요구한다. 은행 세션은 에이전트에 주지 않는다. **모의의 한계**: 앱-에이전트 토큰과 시연 세션은 소스에 고정된 문자열이다. 실제라면 사용자가 에이전트 서비스에 로그인해 받은 토큰과 은행 앱의 인증 세션이어야 하고, 로컬 서버에는 Host 헤더 검사(DNS 리바인딩 대비)가 필요하다. 게이트웨이의 CORS도 허용한 앱 출처(`APP_ORIGINS`)에만 연다.
 
 거절을 받으면 사유 코드를 쉬운 말로 바꿔 사용자에게 알린다(예: `PER_TX_LIMIT` → "한 번에 쓸 수 있는 금액(2만 원)을 넘어서 결제하지 않았어요").
 

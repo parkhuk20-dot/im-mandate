@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { id, Interface } from "ethers";
 import { batchKey, parseEvmRef, ROOTS_SELECTOR, STATUS_SELECTOR, readChainMandateStatus, readChainRoot, sha256 } from "../src/canon.ts";
+import { MANDATES_SELECTOR } from "../src/verify.ts";
 import { anchorFromEnv, EvmAnchorAdapter, FileAnchorAdapter, HARDHAT_ACCOUNT0_KEY, ANCHOR_ABI } from "../src/anchor.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ test("ROOTS_SELECTOR는 keccak256('roots(bytes32)')[0:4]와 같고 ABI 인코딩
 
 test("STATUS_SELECTOR는 keccak256('status(bytes32)')[0:4]와 같고, ABI에 되돌리는 함수가 없다", () => {
   assert.equal(STATUS_SELECTOR, id("status(bytes32)").slice(0, 10));
+  assert.equal(MANDATES_SELECTOR, id("mandates(bytes32)").slice(0, 10)); // 브라우저 검증기가 철회 시각을 읽는 데 쓴다
   const h = sha256("mandate");
   const iface = new Interface(ANCHOR_ABI);
   assert.equal(iface.encodeFunctionData("status", ["0x" + h]), STATUS_SELECTOR + h);
