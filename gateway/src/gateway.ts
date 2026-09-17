@@ -262,7 +262,7 @@ export class Gateway {
     for (const r of records) { const { record: _r, ...proof } = await this.ledger.proof(principalId, r.recordId); proofs.push({ recordId: r.recordId, ...proof }); }
     return {
       mandate, mandateStatus: row.status, deviceKey: spki ? { deviceKeyId: mandate.deviceKeyId, alg: "ES256", publicKeySpki: spki } : null,
-      cart: JSON.parse(p.cart) as CartMandate, merchantKey: merchant ? { merchantId: merchant.merchantId, alg: "Ed25519", publicKeySpki: merchant.publicKeySpki } : null,
+      cart: JSON.parse(p.cart) as CartMandate, merchantKey: merchant ? { merchantId: merchant.merchantId, name: merchant.name, category: merchant.category, actions: merchant.actions, alg: "Ed25519", publicKeySpki: merchant.publicKeySpki } : null,
       records, proofs, receipt: p.receipt ? (JSON.parse(p.receipt) as Receipt) : null, gatewayKey: this.gatewayKey(),
     };
   }
