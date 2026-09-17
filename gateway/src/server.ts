@@ -157,9 +157,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const merchants = JSON.parse(readFileSync(registryPath, "utf8")) as MerchantEntry[];
   const PORT = Number(process.env.PORT ?? 8790);
   const { mode, adapter, detail } = anchorFromEnv(`${root}/ledger/data`); // 체인 설정(chain.json)·파일 앵커는 ledger/data, DB·게이트웨이 키는 gateway/data
-  const { handle } = createApp({
+  const { handle, gateway } = createApp({
     dbPath: `${root}/gateway/data/gateway.db`, gatewayKeyPath: `${root}/gateway/data/gateway-key.pem`, anchor: adapter, merchants,
     agentTokens: { [process.env.AGENT_TOKEN ?? "demo-agent-token"]: "im-mandate-agent" },
   });
+  // 주기 앵커(기본 60초, ANCHOR_INTERVAL_SEC=0이면 끔). 앵커 전 기록은 분쟁 판정에서 "보류"로 나온다. 실패하면 UNANCHORED로 남고 다음 주기에 다시 묶는다.
+  const every = Number(process.env.ANCHOR_INTERVAL_SEC ?? 60);
+  if (every > 0) setInterval(() => { gateway.ledger.anchor().then((a) => a.count && console.log(`[gateway] 앵커 ${a.count}건 root=${a.root}`), (e) => console.error("[gateway] 주기 앵커 실패:", (e as Error).message)); }, every * 1000).unref();
   createServer(handle).listen(PORT, "127.0.0.1", () => console.log(`[im-mandate gateway] http://localhost:${PORT} 가맹점 ${merchants.length}곳, chain=${mode} ${detail} (모의. 실제 은행·지역화폐·체인 아님)`));
 }

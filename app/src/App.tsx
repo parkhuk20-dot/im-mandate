@@ -195,7 +195,7 @@ function Delegate({ device, merchants, onDone }: { device: DeviceKey | null; mer
   const [d, setD] = useState<Draft>(TEMPLATES[1]!), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
   const num = (k: "perTransactionKrw" | "monthlyKrw" | "stepUpOverKrw") => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: Math.max(0, Math.floor(Number(e.target.value) || 0)) });
   const preview = device ? buildMandate(d, device.publicKeyId) : null;
-  const valid = d.perTransactionKrw > 0 && d.monthlyKrw >= d.perTransactionKrw && /^\d{4}-\d{2}-\d{2}$/.test(d.validUntilDate);
+  const valid = /^\d\d:\d\d$/.test(d.hoursFrom ?? "07:00") && /^\d\d:\d\d$/.test(d.hoursTo ?? "23:00") && d.perTransactionKrw > 0 && d.monthlyKrw >= d.perTransactionKrw && /^\d{4}-\d{2}-\d{2}$/.test(d.validUntilDate);
   const issue = async () => {
     if (!device || !valid) return;
     setBusy(true); setMsg(null);
@@ -210,6 +210,7 @@ function Delegate({ device, merchants, onDone }: { device: DeviceKey | null; mer
         <div className="field"><label htmlFor="per">한 번에 최대</label><input id="per" inputMode="numeric" value={d.perTransactionKrw} onChange={num("perTransactionKrw")} /></div>
         <div className="field"><label htmlFor="mon">한 달에 최대</label><input id="mon" inputMode="numeric" value={d.monthlyKrw} onChange={num("monthlyKrw")} /></div>
         <div className="field"><label htmlFor="over">이 금액을 넘으면 나에게 다시 묻기</label><input id="over" inputMode="numeric" value={d.stepUpOverKrw} onChange={num("stepUpOverKrw")} /></div>
+        <div className="field"><label htmlFor="hf">이 시간대 밖이면 나에게 다시 묻기</label><div className="btn-row"><input id="hf" type="time" aria-label="시작" value={d.hoursFrom ?? "07:00"} onChange={(e) => setD({ ...d, hoursFrom: e.target.value })} /><input type="time" aria-label="끝" value={d.hoursTo ?? "23:00"} onChange={(e) => setD({ ...d, hoursTo: e.target.value })} /></div></div>
         <div className="field"><label htmlFor="until">언제까지</label><input id="until" type="date" value={d.validUntilDate} onChange={(e) => setD({ ...d, validUntilDate: e.target.value })} /></div>
       </section>
       {preview && <section className="card">

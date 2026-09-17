@@ -9,7 +9,7 @@ export type MandateCore = {
 };
 export type MerchantInfo = { merchantId: string; name: string; category: string; actions: Action[] };
 
-export type Draft = { key: string; title: string; ask: string; target: { merchantId?: string; category?: string }; action: Action; perTransactionKrw: number; monthlyKrw: number; stepUpOverKrw: number; validUntilDate: string };
+export type Draft = { key: string; title: string; ask: string; target: { merchantId?: string; category?: string }; action: Action; perTransactionKrw: number; monthlyKrw: number; stepUpOverKrw: number; validUntilDate: string; hoursFrom?: string; hoursTo?: string };
 export const TEMPLATES: Draft[] = [
   { key: "bill", title: "과태료·수수료 납부", ask: "이번 달 과태료 기한 안에 내줘", target: { merchantId: "gov-mock" }, action: "pay_bill", perTransactionKrw: 50000, monthlyKrw: 100000, stepUpOverKrw: 40000, validUntilDate: "2026-12-31" },
   { key: "order", title: "배달 주문", ask: "2만 원 안에서 점심 시켜줘", target: { category: "food_delivery" }, action: "order", perTransactionKrw: 20000, monthlyKrw: 100000, stepUpOverKrw: 15000, validUntilDate: "2026-12-31" },
@@ -31,7 +31,7 @@ export function buildMandate(d: Draft, deviceKeyId: string, now = new Date()): M
     type: "im-mandate/intent/v1", mandateId: "mnd_" + crypto.randomUUID(), principalId: "u_demo", agentId: "im-mandate-agent", deviceKeyId,
     scope: { merchantIds: d.target.merchantId ? [d.target.merchantId] : [], categories: d.target.category ? [d.target.category] : [], actions: [d.action] },
     limits: { perTransactionKrw: d.perTransactionKrw, monthlyKrw: d.monthlyKrw },
-    stepUp: { overKrw: d.stepUpOverKrw, firstTimeMerchant: true, activeHours: { from: "07:00", to: "23:00" } },
+    stepUp: { overKrw: d.stepUpOverKrw, firstTimeMerchant: true, activeHours: { from: d.hoursFrom ?? "07:00", to: d.hoursTo ?? "23:00" } },
     validFrom: issuedAt, validUntil: `${d.validUntilDate}T23:59:59+09:00`, issuedAt, nonce: hexNonce(),
   };
 }
