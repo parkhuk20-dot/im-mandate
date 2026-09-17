@@ -1,5 +1,5 @@
 // 정본 직렬화·해시·Merkle. 순수 함수만. 검증 스크립트가 서버 없이 이 파일만 쓴다.
-// 규칙은 docs/ledger-contract.md 1절·5절.
+// 규칙은 docs/spec.md 3절·4.4절·7절.
 import { createHash } from "node:crypto";
 
 export function canonical(v: unknown): string {
@@ -79,16 +79,30 @@ export function parseEvmRef(ref: string) {
   const m = ref.match(EVM_REF);
   return m ? { chainId: Number(m[1]), address: m[2]!, batchId: m[3]!, blockNumber: Number(m[4]), txHash: m[5]! } : null;
 }
-// eth_call로 roots(batchId)를 읽는다. 반환: root hex(0x 없음) 또는 비어 있으면 null. 의존성 없이 fetch만.
+// keccak256("status(bytes32)")[0:4]. 위임장 해시의 체인 상태(0 없음, 1 ACTIVE, 2 REVOKED).
+export const STATUS_SELECTOR = "0x52ad0d5e";
+export type MandateChainStatus = "UNKNOWN" | "ACTIVE" | "REVOKED";
+
+// 의존성 없이 fetch만 쓰는 JSON-RPC. 검증 스크립트와 브라우저가 ethers 없이 체인을 직접 읽는다.
+async function rpc(rpcUrl: string, method: string, params: unknown[]): Promise<string> {
+  const r = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const j = (await r.json()) as { result?: string; error?: { message: string } };
+  if (j.error) throw new Error(j.error.message);
+  return j.result as string;
+}
+// eth_call로 roots(batchId)를 읽는다. 반환: root hex(0x 없음) 또는 비어 있으면 null.
 export async function readChainRoot(rpcUrl: string, address: string, batchId: string): Promise<{ chainId: number; root: string | null }> {
-  const rpc = async (method: string, params: unknown[]) => {
-    const r = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-    const j = (await r.json()) as { result?: string; error?: { message: string } };
-    if (j.error) throw new Error(j.error.message);
-    return j.result as string;
-  };
-  const chainId = Number(await rpc("eth_chainId", []));
-  const out = await rpc("eth_call", [{ to: address, data: ROOTS_SELECTOR + batchKey(batchId).slice(2) }, "latest"]);
+  const chainId = Number(await rpc(rpcUrl, "eth_chainId", []));
+  const out = await rpc(rpcUrl, "eth_call", [{ to: address, data: ROOTS_SELECTOR + batchKey(batchId).slice(2) }, "latest"]);
   const root = out.slice(2, 66); // (bytes32 root, uint256 timestamp, address submitter) 중 첫 워드
   return { chainId, root: /^0*$/.test(root) ? null : root };
+}
+// eth_call로 status(mandateHash)를 읽는다. 읽지 못하면 던진다(호출자는 거절로 처리한다).
+export async function readChainMandateStatus(rpcUrl: string, address: string, mandateHash: string): Promise<{ chainId: number; status: MandateChainStatus }> {
+  if (!/^[0-9a-f]{64}$/.test(mandateHash)) throw new Error("mandateHash: sha256 hex 필요");
+  const chainId = Number(await rpc(rpcUrl, "eth_chainId", []));
+  const out = await rpc(rpcUrl, "eth_call", [{ to: address, data: STATUS_SELECTOR + mandateHash }, "latest"]);
+  if (!/^0x[0-9a-f]{64}$/i.test(out)) throw new Error("status(): 응답 형식"); // 컨트랙트가 없는 주소면 "0x"가 온다
+  const n = Number(BigInt(out));
+  return { chainId, status: n === 1 ? "ACTIVE" : n === 2 ? "REVOKED" : "UNKNOWN" };
 }

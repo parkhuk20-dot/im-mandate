@@ -1,5 +1,5 @@
-// AnchorRegistry 배포. 로컬 Hardhat 노드(npm run chain)가 떠 있어야 한다. 모의.
-// 사용: node scripts/deploy.ts  (환경변수 ANCHOR_RPC_URL, ANCHOR_SIGNER_KEY, ANCHOR_CHAIN_ID; 결과는 data/chain.json)
+// MandateRegistry 배포. 로컬 Hardhat 노드(npm run chain)가 떠 있어야 한다. 모의.
+// 사용: node scripts/deploy.ts  (환경변수 ANCHOR_RPC_URL, ANCHOR_SIGNER_KEY, ANCHOR_CHAIN_ID; 결과는 ledger/data/chain.json)
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -8,7 +8,7 @@ import { ContractFactory, JsonRpcProvider, Network, Wallet } from "ethers";
 import { HARDHAT_ACCOUNT0_KEY } from "../src/anchor.ts";
 
 const CHAIN_DIR = fileURLToPath(new URL("../chain/", import.meta.url));
-const ARTIFACT = `${CHAIN_DIR}artifacts/contracts/AnchorRegistry.sol/AnchorRegistry.json`;
+const ARTIFACT = `${CHAIN_DIR}artifacts/contracts/MandateRegistry.sol/MandateRegistry.json`;
 
 export async function deploy(opts: { rpcUrl?: string; signerKey?: string; chainId?: number; out: string; log?: (s: string) => void } ) {
   const log = opts.log ?? (() => {});
@@ -24,7 +24,7 @@ export async function deploy(opts: { rpcUrl?: string; signerKey?: string; chainI
   const info = { rpcUrl, chainId, address, deployer: wallet.address, txHash: rc!.hash, blockNumber: rc!.blockNumber, deployedAt: new Date().toISOString() };
   mkdirSync(dirname(opts.out), { recursive: true });
   writeFileSync(opts.out, JSON.stringify(info, null, 2) + "\n");
-  log(`AnchorRegistry 배포: ${address} (chainId ${chainId}, block ${info.blockNumber}) → ${opts.out}`);
+  log(`MandateRegistry 배포: ${address} (chainId ${chainId}, block ${info.blockNumber}) → ${opts.out}`);
   return info;
 }
 

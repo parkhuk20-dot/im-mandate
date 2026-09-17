@@ -110,7 +110,12 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 ```json
 // POST /payments (에이전트)
-{ "mandateId": "mnd_...", "cart": { /* Cart Mandate 전체 */ }, "idempotencyKey": "<8..128자>", "trace": [ { "tool": "get_quote", "argsHash": "...", "resultHash": "...", "at": "..." } ] }
+{ "mandateId": "mnd_...", "cart": { /* Cart Mandate 전체 */ }, "idempotencyKey": "<8..128자>", "trace": [ { "tool": "get_quote", "args": { "merchantId": "delivery-mock" }, "argsHash": "...", "resultHash": "...", "at": "..." } ] }
+
+// 응답(HTTP 200, 세 결정 모두). 형식 오류는 400, 없는 위임장은 404이고 이때는 기록이 남지 않는다(귀속할 위임자가 없다).
+{ "paymentId": "pay_...", "decision": "APPROVED", "recordId": "rec_...", "receipt": { /* 아래 영수증 */ } }
+{ "paymentId": "pay_...", "decision": "DENIED", "recordId": "rec_...", "reason": "PER_TX_LIMIT" }
+{ "paymentId": "pay_...", "decision": "STEP_UP_REQUIRED", "recordId": "rec_...", "stepUpReasons": ["FIRST_TIME_MERCHANT"], "expiresAt": "<+5분>" }
 
 // 단계 상승 챌린지(게이트웨이가 만들고 사용자 기기 키가 hash에 서명)
 { "type": "im-mandate/stepup/v1", "paymentId": "pay_...", "mandateId": "mnd_...", "merchantId": "delivery-mock", "merchantName": "<등록부의 이름>", "totalKrw": 11500, "cartHash": "...", "reasons": ["FIRST_TIME_MERCHANT"], "nonce": "...", "expiresAt": "<+5분>" }
@@ -119,7 +124,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 { "type": "im-mandate/receipt/v1", "paymentId": "pay_...", "cartHash": "...", "merchantId": "...", "totalKrw": 11500, "paidAt": "...", "hash": "...", "gatewaySignature": { ... } }
 ```
 
-`trace`는 에이전트가 주장하는 도구 호출 기록이다(16KB 이하, 본문이 아니라 해시). 게이트웨이는 판단에 쓰지 않고 기록에만 넣는다. 분쟁 판정 화면에 "에이전트 제출"이라고 표시한다.
+`trace`는 에이전트가 주장하는 도구 호출 기록이다. 항목 형식 `{ tool: string(<=40), args?: object, argsHash: string, resultHash: string, at: ISO }`, 항목 50개 이하, 전체는 정본 직렬화 기준 16KB 이하. `args`는 선택이며 작은 구조만 받는다: 값이 string(<=80)·정수·boolean·null이거나 그런 값의 배열·1단계 객체. 그 밖의 필드는 버린다. 형식 위반은 400. 게이트웨이는 판단에 쓰지 않고 기록에만 넣는다. 분쟁 판정 화면에 "에이전트 제출"이라고 표시한다.
 
 ### 4.4 실행 기록(추가 전용)
 
@@ -129,7 +134,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 |---|---|---|
 | `MANDATE_REGISTERED` | 위임장 등록 | `mandateHash`, `chainRef` |
 | `MANDATE_REVOKED` | 철회 | `mandateHash`, `chainRef` |
-| `PAYMENT_REQUEST` | `POST /payments` 매번(거절 포함) | `agentId`, `idempotencyKeyHash`, `mandateHash`, `merchantId`, `action`, `totalKrw`, `cartHash`, `cart`, `checks[{step, ok, code?}]`, `decision`, `reason`, `stepUpReasons`, `fundingSource`, `monthKey`, `trace`, `receiptHash`(승인 시) |
+| `PAYMENT_REQUEST` | `POST /payments` 매번(거절 포함) | `agentId`, `idempotencyKeyHash`, `mandateHash`, `merchantId`, `action`, `totalKrw`, `cartHash`(제출된 Cart를 게이트웨이가 다시 계산한 해시), `cart`, `checks[{step, ok, code?}]`, `decision`, `reason`, `stepUpReasons`, `fundingSource`, `monthKey`, `trace`, `challengeHash`(단계 상승 시), `receiptHash`(승인 시) |
 | `STEP_UP` | 단계 상승 응답 | `challengeHash`, `userSignature`, `decision`, `reason`, `checks`, `receiptHash`(승인 시) |
 
 `decision`: `APPROVED | DENIED | STEP_UP_REQUIRED`. **승인 기록과 잔액 차감은 같은 SQLite 트랜잭션**이다. 기록 INSERT가 실패하면 차감도 롤백되고 응답은 500이다.
@@ -152,8 +157,9 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 - ②는 비동기(RPC)라 트랜잭션 **직전에** 읽고, 트랜잭션 안에서 DB 상태도 본다. 유효 상태 = 체인 ACTIVE **그리고** DB ACTIVE. 그래서 DB에서 철회를 되돌려도 체인 때문에 거절된다.
 - ⑦의 월 합계는 `APPROVED`만 센다. 대기 중인 단계 상승은 예약하지 않는다. 승인 시점에 ①~⑦을 다시 돌리므로 동시 승인 두 건이 한도를 넘지 못한다(SQLite `BEGIN IMMEDIATE`로 직렬화).
-- 멱등키: 같은 `(agentId, idempotencyKey)` + 같은 `cartHash` → 저장된 응답을 그대로 돌려준다(차감 없음). 같은 키 + 다른 본문 → 409.
-- 단계 상승 승인: 챌린지 해시에 대한 기기 서명 검증(`STEP_UP_SIGNATURE_INVALID`), 만료(`STEP_UP_EXPIRED`), 거절(`STEP_UP_DECLINED`), 이미 처리됨(409).
+- 멱등키: 같은 `(agentId, idempotencyKey)` + 같은 본문(`mandateId` + `cart` 전체의 해시. `trace`는 비교하지 않는다) → 처음 저장된 응답을 그대로 돌려준다(차감 없음). 같은 키 + 다른 본문 → 409. 단계 상승이 처리된 뒤의 결과는 `GET /agent/payments/:id`로 읽는다.
+- 단계 상승 승인: 챌린지 해시에 대한 기기 서명 검증(`STEP_UP_SIGNATURE_INVALID`), 만료(`STEP_UP_EXPIRED`), 거절(`STEP_UP_DECLINED`), 이미 처리됨(409). 서명은 위임장의 `deviceKeyId`로 등록된 키로 검증하고, 챌린지의 `cartHash`·`totalKrw`가 실행될 Cart와 같은지도 본다. 잘못된 서명은 사용자의 거절이 아니므로 시도만 `STEP_UP` 기록으로 남기고 챌린지는 만료까지 대기 상태로 둔다. 만료·거절·재검증 실패는 그 결제를 `DENIED`로 끝낸다.
+- 철회: 체인 철회 → DB 철회. 체인이 응답하지 않아도 **DB는 철회한다**(유효 = 체인 ACTIVE 그리고 DB ACTIVE라서 안전한 방향이다). 이때 응답은 503이고, 다시 부르면 체인 철회를 재시도한다.
 - 자금원: `order` → 지갑, `pay_bill` → 연결계좌, `topup` → 연결계좌에서 `totalKrw` 차감 + 지갑에 `creditKrw` 적립. 한도는 `totalKrw` 기준.
 
 ## 6. API (게이트웨이, JSON, 본문 64KB 이하)
@@ -163,13 +169,14 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | 주체 | 메서드·경로 | 설명 |
 |---|---|---|
 | 사용자 | `POST /devices` `{ alg:"ES256", publicKeySpki }` | 기기 키 등록 → `{ deviceKeyId }` |
-| 사용자 | `POST /mandates` `{ mandate }` | 서명 검증 → 저장 → 체인 등록. 체인 실패 503(저장 안 함) |
+| 사용자 | `POST /mandates` `{ mandate }` | 등록된 기기 키로 서명 검증 → 체인 등록 → 저장(+`MANDATE_REGISTERED` 기록). 체인 실패 503(저장 안 함). 서명 불일치 400 `MANDATE_SIGNATURE_INVALID`, 미등록 기기 키 400 `DEVICE_KEY_UNKNOWN`, 중복 409 |
 | 사용자 | `GET /mandates` | 내 위임장 + 상태 + 이번 달 사용액 |
-| 사용자 | `POST /mandates/:id/revoke` | 체인 철회 → DB 철회. 멱등 |
+| 사용자 | `POST /mandates/:id/revoke` | 체인 철회 → DB 철회. 멱등. 체인 실패 시 DB만 철회하고 503(5절) |
 | 사용자 | `GET /step-ups` · `POST /payments/:id/step-up` `{ approve, signature? }` | 대기 중인 확인 · 승인/거절 |
 | 사용자 | `GET /wallet` · `GET /payments` · `GET /payments/:id/evidence` | 잔액 · 이력 · 분쟁 증거 묶음 |
 | 사용자 | `POST /anchor` · `GET /records/:id/proof` | 묶음 앵커(시연은 수동) · 포함 증명 |
-| 에이전트 | `GET /agent/mandates` · `GET /agent/wallet` | 자기에게 발급된 ACTIVE 위임장 범위 · 잔액 |
+| 에이전트 | `GET /agent/mandates` · `GET /agent/wallet?mandateId=` | 자기에게 발급된 ACTIVE 위임장의 범위·한도·이번 달 사용액 · 그 위임자의 **지갑 잔액만**(`{ walletKrw }`. 연결계좌 잔액은 주지 않는다) |
+| 에이전트 | `GET /agent/payments/:id` | 자기 `agentId`의 결제만 → `{ paymentId, decision, reason?, receipt? }`. 단계 상승을 사용자가 승인한 뒤 영수증을 받아 가맹점에 확정을 보내는 데 쓴다. 남의 결제·없는 결제는 404 |
 | 에이전트 | `POST /payments` | 4.3절. 유일한 결제 경로 |
 | 공개 | `GET /merchants` · `GET /gateway-key` | 가맹점 등록부(ID·표시 이름·업종·동작·URL) · 영수증 검증용 공개키 |
 
@@ -181,15 +188,15 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 | 올라간다 | 올라가지 않는다 |
 |---|---|
-| 위임장 해시(bytes32)와 상태 `1=ACTIVE, 2=REVOKED`, 상태가 바뀐 블록 시각 | 위임장 본문(가맹점·한도·기간), 사용자·에이전트 ID |
+| 위임장 해시(bytes32)와 상태 `1=ACTIVE, 2=REVOKED`, 상태가 바뀐 블록 시각, 제출자 주소 | 위임장 본문(가맹점·한도·기간), 사용자·에이전트 ID |
 | 기록 묶음의 `batchKey`, Merkle Root, 시각, 제출자 주소 | 기록 본문, 금액, 가맹점명, 품목, 주소, 개별 leafHash |
 
-- `revoke`는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수가 없다.
+- `revoke`는 단방향이다. REVOKED를 ACTIVE로 되돌리는 함수가 없다. 등록한 제출자만 철회할 수 있다(남이 내 위임장을 철회시키는 것을 막는다).
 - 모의의 한계: 제출자는 게이트웨이(은행) 하나다. 실제라면 사용자가 직접 철회 트랜잭션을 낼 수 있어야 하고(은행이 철회를 늦추는 경우 대비), 합의 노드는 은행 밖 기관이 함께 운영해야 한다. 제안서에 이 한계를 쓴다.
 
 ## 8. 분쟁 판정
 
-`GET /payments/:id/evidence` = `{ mandate, deviceKey, cart, merchantKey, records[], proofs[], receipt }`. 판정은 **게이트웨이를 믿지 않는** 순수 검증기(`ledger/src/verify.ts`, WebCrypto만 사용)가 하고, 앱이 브라우저에서 돌린다. 체인은 JSON-RPC로 직접 읽는다. 같은 검증기를 `node ledger/scripts/verify-evidence.ts <evidence.json> [rpcUrl]`로 서버 없이 돌릴 수 있다.
+`GET /payments/:id/evidence` = `{ mandate, mandateStatus, deviceKey, cart, merchantKey, records[], proofs[], receipt, gatewayKey }`. `records[]`는 그 위임장의 `MANDATE_*` 기록과 그 결제의 기록(각각 `leafHash`·`batchId` 포함), `proofs[]`는 같은 순서의 `{ recordId, leafHash, batchId, merkleRoot, proof, anchor }`다. 판정은 **게이트웨이를 믿지 않는** 순수 검증기(`ledger/src/verify.ts`, WebCrypto만 사용)가 하고, 앱이 브라우저에서 돌린다. 체인은 JSON-RPC로 직접 읽는다. 같은 검증기를 `node ledger/scripts/verify-evidence.ts <evidence.json> [rpcUrl]`로 서버 없이 돌릴 수 있다.
 
 | 순서 | 검사 | 실패하면 |
 |---|---|---|

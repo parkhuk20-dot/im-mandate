@@ -1,4 +1,4 @@
-// 한 번에: 하드햇 노드 띄우기 → 배포 → 기록 만들기 → EVM 앵커 → proof → verify-proof(독립) → 변조본 재검증.
+// 한 번에: 하드햇 노드 띄우기 → MandateRegistry 배포 → 위임장 해시 등록·철회(단방향) → 기록 만들기 → EVM 앵커 → proof → verify-proof(독립) → 변조본 재검증.
 // 사용: npm run anchor-demo. 임시 디렉터리를 쓰므로 data/는 건드리지 않는다. 모의(로컬 EVM).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { deploy } from "./deploy.ts";
 import { EvmAnchorAdapter, HARDHAT_ACCOUNT0_KEY } from "../src/anchor.ts";
 import { Ledger } from "../src/ledger.ts";
-import { hashCanonical } from "../src/canon.ts";
+import { hashCanonical, readChainMandateStatus, sha256 } from "../src/canon.ts";
 
 const CHAIN_DIR = fileURLToPath(new URL("../chain/", import.meta.url));
 const VERIFY = fileURLToPath(new URL("./verify-proof.ts", import.meta.url));
@@ -24,7 +24,8 @@ async function rpcReady(url: string, ms = 30_000) {
   throw new Error(`RPC ${url} 응답 없음`);
 }
 
-const node = spawn("npx", ["hardhat", "node"], { cwd: CHAIN_DIR, stdio: ["ignore", "pipe", "pipe"], detached: true });
+// 8545를 다른 세션이 쓰고 있으면 ANCHOR_RPC_URL=http://127.0.0.1:8546 처럼 포트를 바꿔 돌린다.
+const node = spawn("npx", ["hardhat", "node", "--port", new URL(RPC).port || "8545"], { cwd: CHAIN_DIR, stdio: ["ignore", "pipe", "pipe"], detached: true });
 node.stderr.on("data", (d) => process.stderr.write(`[hardhat] ${d}`));
 const stop = () => { try { process.kill(-node.pid!, "SIGTERM"); } catch {} };
 process.on("exit", stop);
@@ -32,21 +33,26 @@ let exitCode = 1;
 try {
   await rpcReady(RPC);
   log(`hardhat node 응답 ${RPC}`);
-  const dir = mkdtempSync(join(tmpdir(), "im-guide-anchor-demo-"));
+  const dir = mkdtempSync(join(tmpdir(), "im-mandate-anchor-demo-"));
   const chain = await deploy({ rpcUrl: RPC, out: join(dir, "chain.json"), log });
   const adapter = new EvmAnchorAdapter({ rpcUrl: RPC, address: chain.address, signerKey: HARDHAT_ACCOUNT0_KEY, chainId: chain.chainId });
-  const ledger = new Ledger({ dbPath: join(dir, "ledger.db"), issuerKeyPath: join(dir, "issuer-key.pem"), anchor: adapter });
-  const dlg = ledger.createDelegation("u_demo", {
-    agentId: "im-guide-agent", allowedActions: ["navigate", "submit_transfer"], limits: { perTransactionKrw: 50_000, monthlyKrw: 200_000 },
-    allowedPayees: [{ payeeId: "p-daughter" }], allowedAccounts: ["acc-1"], validFrom: "2026-01-01T00:00:00+09:00", validUntil: "2027-01-01T00:00:00+09:00",
-  });
-  const home = { screen: "home", elements: [{ id: "btn-home-transfer", kind: "button", disabled: false }], data: {} };
-  const nav = ledger.requestAction("u_demo", { delegationId: dlg.delegationId, nonce: "n1", action: "navigate", params: { targetElementId: "btn-home-transfer" }, screen: home, guide: { model: "mock", promptHash: "", targetElementId: "btn-home-transfer", guidance: "돈 보내기를 누르세요", risk: "NONE" } });
-  const confirmScreen = { screen: "transfer-confirm", elements: [{ id: "btn-transfer-submit", kind: "button", disabled: false }], data: { draft: { accountId: "acc-1", payeeId: "p-daughter", amountKrw: 30_000, billId: null } } };
-  const q = ledger.requestAction("u_demo", { delegationId: dlg.delegationId, nonce: "n2", action: "submit_transfer", params: { accountId: "acc-1", payeeId: "p-daughter", amountKrw: 30_000, targetElementId: "btn-transfer-submit" }, screen: confirmScreen, guide: { model: "mock", promptHash: "", targetElementId: "btn-transfer-submit", guidance: "보내기", risk: "MONEY" } });
-  const c = ledger.confirmAction("u_demo", q.recordId, "n3") as { executionToken: string };
-  ledger.recordResult("u_demo", q.recordId, c.executionToken, "demo-result-hash", "DONE");
-  log(`기록 4건(REQUEST×2, CONFIRM, RESULT). navigate=${nav.decision}, transfer=${q.decision}→CONFIRMED→DONE`);
+  const ledger = new Ledger({ dbPath: join(dir, "ledger.db"), anchor: adapter });
+
+  // 위임장 해시의 상태: 등록 → ACTIVE → 철회 → REVOKED. 되돌릴 수 없다. 체인에는 해시와 상태만 올라간다.
+  const mandateHash = sha256("demo-mandate-" + Date.now());
+  const chainStatus = async () => (await readChainMandateStatus(RPC, chain.address, mandateHash)).status; // ethers 없이 fetch로 직접 읽는다
+  log(`위임장 ${mandateHash.slice(0, 12)}… 등록 전: ${await chainStatus()}`);
+  log(`register: ${(await adapter.registerMandate(mandateHash)).ref}`);
+  const s1 = await chainStatus();
+  await adapter.revokeMandate(mandateHash);
+  const s2 = await chainStatus();
+  const reRegister = await adapter.registerMandate(mandateHash).then(() => "성공(잘못됨)", () => "거절됨");
+  log(`상태: 등록 후 ${s1} → 철회 후 ${s2}, 철회된 해시 재등록: ${reRegister}, 어댑터가 읽은 상태: ${await adapter.mandateStatus(mandateHash)}`);
+  if (s1 !== "ACTIVE" || s2 !== "REVOKED" || reRegister !== "거절됨") throw new Error("철회 레지스트리 동작이 기대와 다르다");
+
+  const add = (totalKrw: number, decision: string) => ledger.tx(() => ledger.append({ kind: "PAYMENT_REQUEST", mandateId: "mnd_demo", principalId: "u_demo", paymentId: "pay_demo_" + totalKrw, extra: { mandateHash, merchantId: "delivery-mock", totalKrw, decision } })).record;
+  add(11_500, "APPROVED"); const q = add(80_000, "DENIED"); add(32_000, "APPROVED");
+  log("기록 3건(PAYMENT_REQUEST: 승인 11,500 / 거절 80,000 / 승인 32,000)");
 
   const a = await ledger.anchor();
   log(`EVM 앵커: batch=${a.batchId} root=${a.root} count=${a.count}`);
@@ -56,8 +62,8 @@ try {
   const p = await ledger.proof("u_demo", q.recordId);
   log(`proof: anchor=${p.anchor.status} ref=${(p.anchor as { ref?: string }).ref}`);
   const proofPath = join(dir, "proof.json"); writeFileSync(proofPath, JSON.stringify(p, null, 2));
-  const tampered = structuredClone(p) as typeof p & { record: { params: { amountKrw: number } } };
-  tampered.record.params.amountKrw = 3_000_000; tampered.leafHash = hashCanonical(tampered.record); // leafHash까지 맞춰도 루트가 어긋난다
+  const tampered = structuredClone(p);
+  tampered.record.decision = "APPROVED"; tampered.leafHash = hashCanonical(tampered.record); // 거절을 승인으로 고치고 leafHash까지 맞춰도 루트가 어긋난다
   const tamperedPath = join(dir, "tampered.json"); writeFileSync(tamperedPath, JSON.stringify(tampered));
 
   const run = (label: string, file: string) => {
@@ -65,7 +71,7 @@ try {
     console.log(`--- verify-proof ${label} (exit ${r.status}) ---\n${r.stdout}${r.stderr}`);
     return r.status;
   };
-  const okExit = run("원본", proofPath), badExit = run("변조본(금액 300만 원)", tamperedPath);
+  const okExit = run("원본", proofPath), badExit = run("변조본(거절 → 승인)", tamperedPath);
   exitCode = okExit === 0 && badExit === 1 ? 0 : 1;
   log(exitCode === 0 ? "성공: 원본 OK(exit 0), 변조본 FAIL(exit 1)" : `실패: 원본 exit ${okExit}, 변조본 exit ${badExit}`);
   log(`산출물: ${dir}`);
