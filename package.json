@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.126.0",
+    "@upstash/redis": "^1.38.4",
     "ethers": "^6.17.0"
   }
 }

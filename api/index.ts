@@ -7,7 +7,8 @@ import { Readable } from "node:stream";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, createPrivateKey, type KeyObject } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Redis } from "@upstash/redis";
 import { createApp } from "../gateway/src/server.ts";
 import { FileAnchorAdapter } from "../ledger/src/anchor.ts";
 import { spkiOf } from "../ledger/src/sig.ts";
@@ -29,9 +30,67 @@ const seededKey = (label: string): KeyObject => {
 // 공개 URL은 여러 사람이 동시에 연다. 방문자(브라우저)마다 자기만의 시연 공간을 준다: 기록 DB·잔액·기기 등록·고지서·가맹점 상태가 따로다.
 // 브라우저는 x-session: demo-<uuid> 를 보내고(앱이 처음 열 때 만들어 저장), 에이전트는 x-agent-token: agent.<같은 값> 을 쓴다.
 const VISITOR = /^demo-[0-9a-f-]{36}$/;
-type World = { app: ReturnType<typeof createApp>; merchants: Map<string, (req: IncomingMessage, res: ServerResponse) => Promise<void>>; dir: string };
+type World = { app: ReturnType<typeof createApp>; merchants: Map<string, (req: IncomingMessage, res: ServerResponse) => Promise<void>>; dir: string; ver: number };
 const worlds = new Map<string, World>();
 const MAX_WORLDS = 300; // ponytail: 인스턴스 메모리 보호용 상한. 넘으면 가장 오래된 방문자 공간부터 버린다(배포본은 원래 초기화될 수 있다).
+
+// ---------- 서버 인스턴스끼리 기록 공유(Upstash Redis) ----------
+// 서버리스는 인스턴스가 여러 개 뜨고 인스턴스마다 /tmp가 따로다. 방문자 공간의 파일(기록 DB·앵커 파일)을 Redis에 통째로 두고,
+// 요청 전에 더 새 판이 있으면 받아 오고, 쓰는 요청 뒤에 올린다. Redis 환경변수가 없으면 이 계층 없이 돈다(인스턴스마다 따로).
+// ponytail: 방문자 공간 하나를 통째로 덮어쓰는 방식이라 같은 방문자의 쓰기가 두 인스턴스에서 동시에 일어나면 나중 것이 이긴다. 시연 한 사람 기준으로는 드물다. 필요하면 버전 비교 후 쓰기(WATCH/Lua)로 바꾼다.
+const redisUrl = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL, redisToken = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+const redis = redisUrl && redisToken ? new Redis({ url: redisUrl, token: redisToken }) : null;
+const FILES = ["gateway.db", "chain/anchors.json", "chain/anchors.mandates.json"];
+const TTL_SEC = 7 * 24 * 3600; // 시연 공간은 마지막 사용 후 7일 뒤 지운다
+const snapKey = (sid: string) => `im-mandate:v1:${sid}`;
+type Snap = { ver: number; files: Record<string, string> };
+// 같은 방문자의 요청은 이 인스턴스 안에서 한 줄로 처리한다. 다시 불러오기(DB 닫고 열기)와 다른 요청이 겹치면 쓰던 DB가 닫혀 오류가 난다.
+const locks = new Map<string, Promise<unknown>>();
+function withLock<T>(sid: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(sid) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  locks.set(sid, next.catch(() => {}));
+  return next;
+}
+const pushing = new Map<string, Promise<void>>(); // 같은 인스턴스에서 올리는 중이면 읽기 전에 기다린다(올리는 도중에 옛 판으로 되돌리지 않게)
+
+async function pull(base: string, sid: string): Promise<World> {
+  if (!redis) return worlds.get(sid) ?? world(base, sid);
+  await pushing.get(sid);
+  const w = worlds.get(sid);
+  const verRaw = await redis.hget<number>(snapKey(sid), "ver");
+  const ver = Number(verRaw ?? 0);
+  if (w && w.ver === ver) return w;
+  if (!verRaw) return w ?? world(base, sid); // Redis에 아직 없다: 새 방문자
+  const raw = await redis.hget<Snap["files"] | string>(snapKey(sid), "files"); // Upstash 클라이언트가 JSON을 이미 풀어서 준다
+  const files = (typeof raw === "string" ? JSON.parse(raw) : raw ?? {}) as Snap["files"];
+  if (w) { try { w.app.gateway.ledger.db.close(); } catch {} worlds.delete(sid); }
+  const dir = `${DIR}/${sid}`;
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(`${dir}/chain`, { recursive: true });
+  for (const [name, b64] of Object.entries(files)) writeFileSync(`${dir}/${name}`, Buffer.from(b64, "base64"));
+  const fresh = world(base, sid);
+  fresh.ver = ver;
+  return fresh;
+}
+function push(w: World, sid: string): Promise<void> {
+  if (!redis) return Promise.resolve();
+  const p = pushNow(w, sid).finally(() => { if (pushing.get(sid) === p) pushing.delete(sid); });
+  pushing.set(sid, p);
+  return p;
+}
+async function pushNow(w: World, sid: string) {
+  if (!redis) return;
+  w.app.gateway.ledger.db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); // WAL 내용을 본 파일로 모은 뒤 읽는다
+  const files: Snap["files"] = {};
+  for (const name of FILES) if (existsSync(`${w.dir}/${name}`)) files[name] = readFileSync(`${w.dir}/${name}`).toString("base64");
+  const ver = Number(await redis.hincrby(snapKey(sid), "ver", 1));
+  await redis.hset(snapKey(sid), { files: JSON.stringify(files) });
+  await redis.expire(snapKey(sid), TTL_SEC);
+  w.ver = ver;
+}
+// 응답이 끝난 뒤 올린다(끝나기 전에 올리면 트랜잭션 도중 파일을 읽을 수 있다).
+const afterWrite = (res: ServerResponse, w: World, sid: string) => new Promise<void>((ok) => res.on("finish", () => { push(w, sid).then(ok, (e) => { console.error("[deploy] Redis 저장 실패:", (e as Error).message); ok(); }); }));
 
 // 배포에서는 이 서버가 방문자 공간의 앵커 파일을 그대로 내준다. 브라우저 검증기는 그 파일에서 요약값을 읽는다(로컬 시연처럼 체인 노드에서 읽는 것이 아니다).
 const readAnchors = (dir: string) => {
@@ -62,7 +121,7 @@ function world(base: string, sid: string): World {
     entries.push(m.entry(`${base}/api/m/${sid}/${def.merchantId}`)); // 이 주소는 에이전트(서버 안)만 쓴다
   }
   const app = createApp({ dbPath: `${dir}/gateway.db`, gatewayKeyPath, anchor: new FileAnchorAdapter(`${dir}/chain/anchors.json`), merchants: entries, agentTokens: { [`agent.${sid}`]: "im-mandate-agent" } });
-  const w = { app, merchants, dir };
+  const w = { app, merchants, dir, ver: 0 };
   worlds.set(sid, w);
   return w;
 }
@@ -89,17 +148,21 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
 
   // 가맹점: /m/<방문자>/<가맹점>/...
   const m = path.match(/^\/m\/(demo-[0-9a-f-]{36})\/([\w-]+)(\/.*)$/);
-  if (m) { const h = world(base, m[1]!).merchants.get(m[2]!); return h ? h(withBody(req, m[3]!), res) : json(res, 404, { error: "not found" }); }
+  if (m) return withLock(m[1]!, async () => { const h = (await pull(base, m[1]!)).merchants.get(m[2]!); if (!h) return json(res, 404, { error: "not found" }); await h(withBody(req, m[3]!), res); });
 
   // 게이트웨이: 방문자는 x-session, 에이전트는 x-agent-token으로 자기 공간을 가리킨다. 공간 안에서는 시연 사용자 하나(demo-session-u1)로 보인다.
   if (path.startsWith("/gw/")) {
     const session = String(req.headers["x-session"] ?? ""), agentTok = String(req.headers["x-agent-token"] ?? "");
     const sid = VISITOR.test(session) ? session : agentTok.startsWith("agent.") && VISITOR.test(agentTok.slice(6)) ? agentTok.slice(6) : null;
     if (!sid) return json(res, 401, { error: "unauthorized" });
-    const w = world(base, sid);
-    if (path === "/gw/anchors") return json(res, 200, readAnchors(w.dir));
-    const headers = VISITOR.test(session) ? { ...req.headers, "x-session": "demo-session-u1" } : req.headers;
-    return w.app.handle(withBody(req, path.slice(3) + search, headers), res);
+    return withLock(sid, async () => {
+      const w = await pull(base, sid);
+      if (path === "/gw/anchors") return json(res, 200, readAnchors(w.dir));
+      const headers = VISITOR.test(session) ? { ...req.headers, "x-session": "demo-session-u1" } : req.headers;
+      const saved = req.method === "POST" ? afterWrite(res, w, sid) : null;
+      await w.app.handle(withBody(req, path.slice(3) + search, headers), res);
+      if (saved) await saved;
+    });
   }
 
   if (path === "/agent/run" || path === "/agent/resume") {
@@ -108,6 +171,7 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     const sid = String(req.headers["x-session"] ?? "");
     if (!VISITOR.test(sid)) return json(res, 401, { error: "unauthorized" });
     const b = (typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body ?? {})) as { request?: unknown; paymentId?: unknown; mode?: unknown };
+    await withLock(sid, () => pull(base, sid));
     const env = { gatewayUrl: `${base}/api/gw`, agentToken: `agent.${sid}` };
     if (path === "/agent/resume") return typeof b.paymentId === "string" ? json(res, 200, await new AgentRun(env).resume(b.paymentId)) : json(res, 400, { error: "bad input" });
     if (typeof b.request !== "string" || b.request.length < 1 || b.request.length > 300) return json(res, 400, { error: "bad input" });
