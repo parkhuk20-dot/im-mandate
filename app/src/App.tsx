@@ -1,7 +1,7 @@
 // 모의 은행 앱: 위임장 발급·철회, 누적 사용액, 단계 상승 확인, 에이전트 대화, 이력·분쟁 판정. 전부 모의다.
 // 화면 디자인은 같은 작성자의 앞선 프로젝트(imbank/IMbank_1365/web)의 디자인 시스템을 쓴다(사용자 결정 2026-09-18).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type MandateView, type Payment, type RunResult, type StepUp } from "./api.ts";
+import { api, onDeviceUnknown, type MandateView, type Payment, type RunResult, type StepUp } from "./api.ts";
 import { hashCanonical, loadOrCreateDeviceKey, signHash, signMandate, type DeviceKey } from "./device.ts";
 import { TEMPLATES, buildMandate, stepUpSentence, toSentence, won, type Draft, type MerchantInfo } from "./mandate.ts";
 import { Dispute } from "./Dispute.tsx";
@@ -36,16 +36,22 @@ export default function App() {
   const [openStepUp, setOpenStepUp] = useState<StepUp | null>(null);
   const [openPayment, setOpenPayment] = useState<Payment | null>(null);
 
+  // 배포본(서버리스)에서는 동시 요청이 여러 인스턴스를 깨워 저장소가 갈린다. 하나씩 보낸다.
   const refresh = useCallback(async () => {
     try {
-      const [m, w, s, p] = await Promise.all([api.mandates(), api.wallet(), api.stepUps(), api.payments()]);
-      setMandates(m); setWallet(w); setStepUps(s); setPayments(p); setError(null);
+      setMandates(await api.mandates()); setWallet(await api.wallet()); setStepUps(await api.stepUps()); setPayments(await api.payments());
+      setError(null);
     } catch (e) { setError(`모의 은행 서버에 연결하지 못했어요 (${(e as Error).message})`); }
   }, []);
 
   useEffect(() => {
     (async () => {
-      try { const key = await loadOrCreateDeviceKey(); await api.registerDevice(key.publicKeySpki); setDevice(key); setMerchants(await api.merchants()); }
+      try {
+        const key = await loadOrCreateDeviceKey();
+        await api.registerDevice(key.publicKeySpki);
+        onDeviceUnknown(async () => { await api.registerDevice(key.publicKeySpki); }); // 인스턴스가 바뀌어 기기를 모르면 다시 등록
+        setDevice(key); setMerchants(await api.merchants());
+      }
       catch (e) { setError(/기기 키의 서명/.test((e as Error).message) ? "이 사용자는 다른 브라우저의 기기 키로 이미 등록돼 있어요. 새 기기는 기존 기기의 서명이 있어야 추가됩니다. 시연을 처음부터 하려면 scripts/demo.sh를 다시 실행하세요." : `기기 키를 등록하지 못했어요 (${(e as Error).message})`); }
       await refresh();
     })();

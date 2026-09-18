@@ -9,3 +9,5 @@ dist/
 ledger/chain/artifacts/
 ledger/chain/cache/
 .demo-logs/
+.vercel
+.env*

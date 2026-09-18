@@ -2,6 +2,7 @@
 // 로컬과 다른 점(화면에도 표시한다): ① 체인이 없다 — 위임장 상태와 앵커는 /tmp의 파일 앵커다. 그래서 분쟁 판정은 체인이 아니라 이 서버가 내준 앵커 파일을 읽는다.
 // ② 저장소가 /tmp라 인스턴스가 바뀌면 위임장·결제 기록이 사라진다. ③ 에이전트는 기본이 모의 계획(AGENT_MODE=mock)이다.
 // 경로: /api/gw/* 게이트웨이, /api/m/<merchantId>/* 가맹점, /api/agent/run|resume 에이전트, /api/gw/anchors 앵커 파일(읽기 전용).
+// vercel.json의 rewrite가 원래 경로를 쿼리 p로 넘긴다(/api/gw/wallet → /api/index?p=gw/wallet).
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, createPrivateKey, type KeyObject } from "node:crypto";
@@ -68,12 +69,14 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
   const origin = `https://${req.headers["x-forwarded-host"] ?? req.headers.host}`;
   const { app, merchantHandlers } = boot(origin);
   const url = new URL(req.url ?? "/", origin);
-  const path = url.pathname.replace(/^\/api/, "");
+  const path = "/" + (url.searchParams.get("p") ?? "").replace(/^\/+/, "");
+  url.searchParams.delete("p");
+  const search = url.searchParams.toString() ? "?" + url.searchParams.toString() : "";
 
   if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type,x-session,x-app-token", "access-control-allow-methods": "GET,POST,OPTIONS" }); return res.end(); }
   if (path === "/gw/anchors") return json(res, 200, readAnchors());
 
-  if (path.startsWith("/gw/")) return app.handle(withBody(req, path.slice(3) + url.search), res);
+  if (path.startsWith("/gw/")) return app.handle(withBody(req, path.slice(3) + search), res);
 
   const m = path.match(/^\/m\/([\w-]+)(\/.*)$/);
   if (m && merchantHandlers.has(m[1]!)) return merchantHandlers.get(m[1]!)!(withBody(req, m[2]!), res);

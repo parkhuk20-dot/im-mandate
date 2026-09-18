@@ -7,11 +7,23 @@ const GW = import.meta.env.VITE_GATEWAY_URL ?? "http://127.0.0.1:8790";
 const AGENT = import.meta.env.VITE_AGENT_URL ?? "http://127.0.0.1:8795";
 
 // 은행 세션(x-session)은 게이트웨이에만 보낸다. 에이전트에는 앱-에이전트 토큰만 보낸다.
-async function call<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
+// 배포본은 서버가 인스턴스마다 저장소를 따로 갖는다. 기기 키를 모르는 인스턴스에 걸리면 한 번 다시 등록하고 재시도한다(로컬 시연에는 영향 없다).
+let reregister: (() => Promise<void>) | null = null;
+export const onDeviceUnknown = (fn: () => Promise<void>) => { reregister = fn; };
+
+async function once<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": "demo-session-u1" } : { "x-app-token": import.meta.env.VITE_AGENT_APP_TOKEN ?? "demo-app-token" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.detail ?? j.error ?? `HTTP ${r.status}`);
   return j as T;
+}
+async function call<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
+  try { return await once<T>(base, method, path, body); }
+  catch (e) {
+    if (!reregister || !/DEVICE_KEY_UNKNOWN/.test((e as Error).message)) throw e;
+    await reregister();
+    return once<T>(base, method, path, body);
+  }
 }
 export type SignedMandate = MandateCore & { hash: string; userSignature: Signature };
 export type MandateView = { mandate: SignedMandate; status: "ACTIVE" | "REVOKED"; revokedAt: string | null; usedThisMonthKrw: number };

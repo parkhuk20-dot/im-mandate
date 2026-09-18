@@ -3,5 +3,22 @@
   "buildCommand": "npm --prefix app ci && npm --prefix app run build",
   "outputDirectory": "app/dist",
   "framework": null,
-  "build": { "env": { "VITE_GATEWAY_URL": "/api/gw", "VITE_AGENT_URL": "/api/agent", "VITE_CHAIN_MODE": "file" } }
+  "build": {
+    "env": {
+      "VITE_GATEWAY_URL": "/api/gw",
+      "VITE_AGENT_URL": "/api/agent",
+      "VITE_CHAIN_MODE": "file"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index?p=$1"
+    }
+  ],
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 60
+    }
+  }
 }
