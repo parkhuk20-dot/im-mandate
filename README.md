@@ -4,7 +4,7 @@
 
 대구 시민이 AI 에이전트에게 "모의 지역화폐로, 이 범위 안에서만" 결제를 맡기는 **위임 결제 게이트웨이**. 전부 모의다. 실제 은행·카드망·지역화폐·행정 시스템·체인과 연결되지 않는다.
 
-- 명세(정본): [docs/spec.md](docs/spec.md) · 제안서: [docs/proposal.md](docs/proposal.md) · 시연 대본: [docs/demo.md](docs/demo.md) · 예상 질문: [docs/qa.md](docs/qa.md)
+- 명세(정본): [docs/spec.md](docs/spec.md) · 제안서: [docs/제안서.md](docs/제안서.md) · 시연 대본: [docs/시연대본.md](docs/시연대본.md) · 예상 질문: [docs/예상질문과답.md](docs/예상질문과답.md)
 - 조사: [docs/research/](docs/research) · 검토: [docs/reviews/](docs/reviews)
 
 ## 실행
