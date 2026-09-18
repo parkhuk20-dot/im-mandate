@@ -7,9 +7,10 @@ import { evmReader, verifyEvidence, type ChainReader, type Evidence, type Verdic
 
 // 로컬 시연: 체인 노드(/rpc)에서 Root를 읽는다. 배포본(VITE_CHAIN_MODE=file): 체인이 없어 서버가 내준 앵커 파일을 읽는다 — 그만큼 은행을 믿어야 한다.
 const FILE_MODE = import.meta.env.VITE_CHAIN_MODE === "file";
+// 배포본은 서버 인스턴스마다 기록이 따로 있을 수 있다. 다른 인스턴스에 물어 기록을 못 찾은 것을 "변조"로 판정하면 안 되므로, 못 찾으면 "읽지 못함"(확인 중)으로 둔다.
 const fileReader = (): ChainReader => ({
-  root: async (_ref, batchId) => (await api.anchors()).anchors.find((a) => a.batchId === batchId)?.root ?? null,
-  mandateStatus: async (_ref, hash) => ({ status: (await api.anchors()).mandates[hash]?.status ?? "UNKNOWN" }),
+  root: async (_ref, batchId) => { const r = (await api.anchors()).anchors.find((a) => a.batchId === batchId)?.root; if (!r) throw new Error("이 서버에서 확정 기록을 찾지 못함(배포본 한계). 잠시 뒤 다시 확인해 주세요"); return r; },
+  mandateStatus: async (_ref, hash) => { const st = (await api.anchors()).mandates[hash]?.status; if (!st) throw new Error("이 서버에서 위임장 상태를 찾지 못함(배포본 한계)"); return { status: st }; },
 });
 
 const VERDICT_CLASS: Record<Verdict, string> = { OK: "ok", BLOCKED: "blocked", MISMATCH: "mismatch", TAMPERED: "tampered", SCOPE_VIOLATION: "tampered", PENDING: "pending" };

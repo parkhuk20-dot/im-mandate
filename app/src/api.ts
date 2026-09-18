@@ -6,13 +6,20 @@ import type { Evidence } from "../../ledger/src/verify.ts";
 const GW = import.meta.env.VITE_GATEWAY_URL ?? "http://127.0.0.1:8790";
 const AGENT = import.meta.env.VITE_AGENT_URL ?? "http://127.0.0.1:8795";
 
-// 은행 세션(x-session)은 게이트웨이에만 보낸다. 에이전트에는 앱-에이전트 토큰만 보낸다.
+// 은행 세션(x-session)은 게이트웨이에 보낸다. 로컬 에이전트에는 앱-에이전트 토큰만 보내고, 공개 배포본에서는 방문자 공간을 고르도록 세션도 함께 보낸다(에이전트가 사용자 행세를 하는 데 쓰이지 않는다: 은행에는 에이전트 토큰으로만 들어간다).
 // 배포본은 서버가 인스턴스마다 저장소를 따로 갖는다. 기기 키를 모르는 인스턴스에 걸리면 한 번 다시 등록하고 재시도한다(로컬 시연에는 영향 없다).
 let reregister: (() => Promise<void>) | null = null;
 export const onDeviceUnknown = (fn: () => Promise<void>) => { reregister = fn; };
 
+// 로컬 시연은 시연 사용자 하나(demo-session-u1). 공개 배포본은 방문자마다 자기 공간을 갖도록 브라우저가 세션을 하나 만들어 저장한다.
+const SESSION = (() => {
+  if (import.meta.env.VITE_CHAIN_MODE !== "file") return "demo-session-u1";
+  try { const v = localStorage.getItem("im-mandate-visitor"); if (v && /^demo-[0-9a-f-]{36}$/.test(v)) return v; const n = "demo-" + crypto.randomUUID(); localStorage.setItem("im-mandate-visitor", n); return n; }
+  catch { return "demo-" + crypto.randomUUID(); } // 저장이 막힌 브라우저는 새로고침하면 새 공간이 된다
+})();
+
 async function once<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": "demo-session-u1" } : { "x-app-token": import.meta.env.VITE_AGENT_APP_TOKEN ?? "demo-app-token" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(base + path, { method, headers: { "content-type": "application/json", ...(base === GW ? { "x-session": SESSION } : { "x-app-token": import.meta.env.VITE_AGENT_APP_TOKEN ?? "demo-app-token", ...(import.meta.env.VITE_CHAIN_MODE === "file" ? { "x-session": SESSION } : {}) }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.detail ?? j.error ?? `HTTP ${r.status}`);
   return j as T;
