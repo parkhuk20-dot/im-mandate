@@ -14,7 +14,8 @@ wait_port() { i=0; while ! nc -z 127.0.0.1 "$1" 2>/dev/null; do i=$((i+1)); [ $i
 
 bg chain sh -c "cd ledger/chain && exec npx hardhat node --port 8546"
 wait_port 8546
-node ledger/scripts/deploy.ts || exit 1
+# 포트가 열려도 노드가 RPC를 받기까지 잠깐 걸릴 수 있어 몇 번 다시 시도한다
+n=0; until node ledger/scripts/deploy.ts; do n=$((n+1)); [ $n -ge 10 ] && { echo "배포 실패. $LOGS/chain.log 확인"; exit 1; }; sleep 1; done
 # 분쟁 판정 화면이 "알려진 레지스트리 주소"만 읽도록 앱에 알려 준다
 node -e "console.log('VITE_REGISTRY_ADDRESS=' + require('./ledger/data/chain.json').address)" > app/.env.local
 bg merchants node merchants/src/server.ts;  wait_port 8804
