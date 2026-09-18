@@ -25,7 +25,7 @@ function NavIcon({ name }: { name: Tab }) {
 const TABS: [Tab, string][] = [["home", "홈"], ["delegate", "맡기기"], ["history", "이력"], ["all", "전체"]];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setTab] = useState<Tab>(() => (TABS.find(([k]) => `#${k}` === location.hash)?.[0] ?? "home"));
   const [device, setDevice] = useState<DeviceKey | null>(null);
   const [merchants, setMerchants] = useState<MerchantInfo[]>([]);
   const [mandates, setMandates] = useState<MandateView[]>([]);
@@ -61,10 +61,10 @@ export default function App() {
   }, [refresh]);
 
   const active = mandates.filter((m) => m.status === "ACTIVE");
-  const go = (t: Tab) => { setTab(t); window.scrollTo(0, 0); };
+  const go = (t: Tab) => { setTab(t); history.replaceState(null, "", `#${t}`); window.scrollTo(0, 0); };
   return (
     <div className="app-shell">
-      <div className="mock-banner">⚠︎ 모의(Mock) 환경 · 실제 결제·지역화폐·가맹점과 연결되지 않습니다{import.meta.env.VITE_CHAIN_MODE === "file" && " · 배포본: 체인 없음, 기록은 서버가 다시 뜨면 초기화"}</div>
+      <div className="mock-banner">⚠︎ 모의(Mock) 환경 · 실제 결제·지역화폐·가맹점과 연결되지 않습니다{import.meta.env.VITE_CHAIN_MODE === "file" && " · 배포본: 체인 없음, 기록은 이 브라우저 기준 7일 보관"}</div>
       <div className={`appbar ${tab === "home" ? "brand" : ""}`}>
         {tab === "home" ? <ImLogo /> : <h1>{TABS.find(([k]) => k === tab)![1]}</h1>}
         <span className="sub-right"><span className="who-pill">시연 사용자 · 기기 키 {device ? device.publicKeyId.slice(2, 8) : "…"}</span></span>
@@ -169,9 +169,12 @@ function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: Merc
   );
 }
 
+const CHAT_KEY = "im-mandate-chat";
 function AgentChat({ refresh }: { refresh: () => Promise<void> }) {
-  const [log, setLog] = useState<{ me: string; res?: RunResult }[]>([]), [text, setText] = useState(""), [busy, setBusy] = useState(false);
+  // 대화 내용은 이 브라우저에만 둔다(탭을 옮기거나 새로고침해도 남게). 저장이 막힌 브라우저에서는 그냥 빈 대화로 시작한다.
+  const [log, setLog] = useState<{ me: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(log.filter((x) => x.res).slice(-20))); } catch {} }, [log]);
   const send = async (request: string, mode?: "mock") => {
     if (!request.trim() || busy) return;
     setBusy(true); setText(""); setLog((l) => [...l, { me: request }]);
