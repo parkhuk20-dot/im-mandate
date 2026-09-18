@@ -36,6 +36,7 @@ export default function App() {
   const [deviceError, setDeviceError] = useState<string | null>(null); // 기기 등록 문제는 새로고침 주기에 지워지지 않게 따로 둔다
   const [openStepUp, setOpenStepUp] = useState<StepUp | null>(null);
   const [openPayment, setOpenPayment] = useState<Payment | null>(null);
+  const [draftKey, setDraftKey] = useState("order"); // 맡기기 화면이 처음 고를 위임장 종류
 
   // 배포본(서버리스)에서는 동시 요청이 여러 인스턴스를 깨워 저장소가 갈린다. 하나씩 보낸다.
   const refresh = useCallback(async () => {
@@ -61,6 +62,7 @@ export default function App() {
   }, [refresh]);
 
   const active = mandates.filter((m) => m.status === "ACTIVE");
+  const delegate = (k: string) => { setDraftKey(k); go("delegate"); };
   const go = (t: Tab) => { setTab(t); history.replaceState(null, "", `#${t}`); window.scrollTo(0, 0); };
   return (
     <div className="app-shell">
@@ -72,8 +74,8 @@ export default function App() {
       <main className="content">
         {deviceError && <div className="alert err" role="alert"><h3>이 기기로는 맡길 수 없어요</h3><p className="small muted">{deviceError}</p></div>}
         {error && <div className="alert err" role="alert"><h3>연결 문제</h3><p className="small muted">{error}</p></div>}
-        {tab === "home" && <Home {...{ wallet, active, merchants, stepUps, payments, refresh, setOpenStepUp, go }} />}
-        {tab === "delegate" && <Delegate device={device} merchants={merchants} onDone={async () => { await refresh(); go("home"); }} />}
+        {tab === "home" && <Home {...{ wallet, active, merchants, stepUps, payments, refresh, setOpenStepUp, go, delegate }} />}
+        {tab === "delegate" && <Delegate key={draftKey} initial={draftKey} device={device} merchants={merchants} onDone={async () => { await refresh(); go("home"); }} />}
         {tab === "history" && <History payments={payments} stepUps={stepUps} onOpen={setOpenPayment} onApprove={setOpenStepUp} />}
         {tab === "all" && <All device={device} mandates={mandates} merchants={merchants} />}
       </main>
@@ -95,7 +97,7 @@ function Card({ children, className = "", onClick }: { children: ReactNode; clas
 }
 
 // ---------- 홈: 인사·안내 카드 → 바로가기 → 확인 필요 → 내 돈 → 맡긴 일(철회) → 에이전트 ----------
-function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; active: MandateView[]; merchants: MerchantInfo[]; stepUps: StepUp[]; payments: Payment[]; refresh: () => Promise<void>; setOpenStepUp: (s: StepUp) => void; go: (t: Tab) => void }) {
+function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; active: MandateView[]; merchants: MerchantInfo[]; stepUps: StepUp[]; payments: Payment[]; refresh: () => Promise<void>; setOpenStepUp: (s: StepUp) => void; go: (t: Tab) => void; delegate: (k: string) => void }) {
   const chat = useRef<HTMLDivElement>(null);
   const blocked = p.payments.filter((x) => x.decision === "DENIED").length;
   return (
@@ -146,7 +148,7 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
       </Card>
 
       <div ref={chat} className="section-title">AI 에이전트에게 말하기</div>
-      <AgentChat refresh={p.refresh} />
+      <AgentChat refresh={p.refresh} delegate={p.delegate} />
     </>
   );
 }
@@ -170,7 +172,9 @@ function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: Merc
 }
 
 const CHAT_KEY = "im-mandate-chat";
-function AgentChat({ refresh }: { refresh: () => Promise<void> }) {
+// 요청 문장으로 어떤 위임장이 필요한지 고른다(에이전트의 모의 모드 분기와 같은 기준)
+const templateFor = (ask: string) => (/충전/.test(ask) ? "topup" : /과태료|납부|고지서|수수료/.test(ask) ? "bill" : "order");
+function AgentChat({ refresh, delegate }: { refresh: () => Promise<void>; delegate: (k: string) => void }) {
   // 대화 내용은 이 브라우저에만 둔다(탭을 옮기거나 새로고침해도 남게). 저장이 막힌 브라우저에서는 그냥 빈 대화로 시작한다.
   const [log, setLog] = useState<{ me: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -192,6 +196,7 @@ function AgentChat({ refresh }: { refresh: () => Promise<void> }) {
           <div key={i} style={{ display: "contents" }}>
             <div className="bubble me">{x.me}</div>
             <div className="bubble agent">{x.res ? x.res.message : "가맹점을 살펴보고 있어요…"}
+              {x.res && /위임장이 없어요/.test(x.res.message) && <button className="btn primary sm" style={{ marginTop: 8 }} onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button>}
               {x.res && x.res.steps.length > 0 && <details><summary className="small muted">도구 호출 {x.res.steps.length}건 · {x.res.model}</summary><ol className="steps">{x.res.steps.map((s, j) => <li key={j}><b>{s.tool}</b> {stepText(s)}</li>)}</ol></details>}
             </div>
           </div>
@@ -252,8 +257,8 @@ function StepUpSheet({ s, device, onClose }: { s: StepUp; device: DeviceKey; onC
 }
 
 // ---------- 맡기기: 고르고 → 숫자 확인 → 문장으로 다시 읽기 → 기기 키 서명 ----------
-function Delegate({ device, merchants, onDone }: { device: DeviceKey | null; merchants: MerchantInfo[]; onDone: () => void }) {
-  const [d, setD] = useState<Draft>(TEMPLATES[1]!), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
+function Delegate({ initial, device, merchants, onDone }: { initial: string; device: DeviceKey | null; merchants: MerchantInfo[]; onDone: () => void }) {
+  const [d, setD] = useState<Draft>(TEMPLATES.find((t) => t.key === initial) ?? TEMPLATES[1]!), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
   const num = (k: "perTransactionKrw" | "monthlyKrw" | "stepUpOverKrw") => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: Math.max(0, Math.floor(Number(e.target.value.replace(/[^\d]/g, "")) || 0)) });
   const preview = device ? buildMandate(d, device.publicKeyId) : null;
   const valid = /^\d\d:\d\d$/.test(d.hoursFrom ?? "07:00") && /^\d\d:\d\d$/.test(d.hoursTo ?? "23:00") && d.perTransactionKrw > 0 && d.monthlyKrw >= d.perTransactionKrw && /^\d{4}-\d{2}-\d{2}$/.test(d.validUntilDate);
