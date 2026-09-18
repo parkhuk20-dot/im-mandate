@@ -175,7 +175,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | 사용자 | `POST /mandates/:id/revoke` | DB 철회 → 체인 철회. 멱등. 체인 실패 시 DB만 철회하고 503(5절) |
 | 사용자 | `GET /step-ups` · `POST /payments/:id/step-up` `{ approve, signature? }` | 대기 중인 확인 · 승인/거절 |
 | 사용자 | `GET /wallet` · `GET /payments` · `GET /payments/:id/evidence` | 잔액 · 이력 · 분쟁 증거 묶음 |
-| 사용자 | `POST /anchor` · `GET /records/:id/proof` | 묶음 앵커(시연은 수동) · 포함 증명 |
+| 사용자 | `POST /anchor` · `GET /records/:id/proof` | 묶음 앵커(게이트웨이가 60초마다 자동으로 부른다. `ANCHOR_INTERVAL_SEC`로 바꾸고 0이면 끈다. 버튼으로 즉시 부를 수도 있다) · 포함 증명 |
 | 에이전트 | `GET /agent/mandates` · `GET /agent/wallet?mandateId=` | 자기에게 발급된 ACTIVE 위임장의 범위·한도·이번 달 사용액 · 그 위임자의 **지갑 잔액만**(`{ walletKrw }`. 연결계좌 잔액은 주지 않는다) |
 | 에이전트 | `GET /agent/payments/:id` | 자기 `agentId`의 결제만 → `{ paymentId, decision, reason?, receipt? }`. 단계 상승을 사용자가 승인한 뒤 영수증을 받아 가맹점에 확정을 보내는 데 쓴다. 남의 결제·없는 결제는 404 |
 | 에이전트 | `POST /payments` | 4.3절. 유일한 결제 경로 |
