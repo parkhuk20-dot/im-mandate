@@ -33,6 +33,7 @@ export default function App() {
   const [stepUps, setStepUps] = useState<StepUp[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null); // 기기 등록 문제는 새로고침 주기에 지워지지 않게 따로 둔다
   const [openStepUp, setOpenStepUp] = useState<StepUp | null>(null);
   const [openPayment, setOpenPayment] = useState<Payment | null>(null);
 
@@ -52,7 +53,7 @@ export default function App() {
         onDeviceUnknown(async () => { await api.registerDevice(key.publicKeySpki); }); // 인스턴스가 바뀌어 기기를 모르면 다시 등록
         setDevice(key); setMerchants(await api.merchants());
       }
-      catch (e) { setError(/기기 키의 서명/.test((e as Error).message) ? "이 사용자는 다른 브라우저의 기기 키로 이미 등록돼 있어요. 새 기기는 기존 기기의 서명이 있어야 추가됩니다. 시연을 처음부터 하려면 scripts/demo.sh를 다시 실행하세요." : `기기 키를 등록하지 못했어요 (${(e as Error).message})`); }
+      catch (e) { setDeviceError(/기기 키의 서명|NOT_AUTHORIZED/.test((e as Error).message) ? "이 브라우저는 등록된 기기가 아니라서 위임장에 서명할 수 없어요. 이 시연 사용자는 처음 연 다른 브라우저(기기)로 이미 등록돼 있어요. 그 브라우저에서 여시거나, 처음부터 하려면 scripts/demo.sh --fresh 로 다시 켜세요." : `기기 키를 등록하지 못했어요 (${(e as Error).message})`); }
       await refresh();
     })();
     const id = setInterval(refresh, 3000);
@@ -69,10 +70,11 @@ export default function App() {
         <span className="sub-right"><span className="who-pill">시연 사용자 · 기기 키 {device ? device.publicKeyId.slice(2, 8) : "…"}</span></span>
       </div>
       <main className="content">
+        {deviceError && <div className="alert err" role="alert"><h3>이 기기로는 맡길 수 없어요</h3><p className="small muted">{deviceError}</p></div>}
         {error && <div className="alert err" role="alert"><h3>연결 문제</h3><p className="small muted">{error}</p></div>}
         {tab === "home" && <Home {...{ wallet, active, merchants, stepUps, payments, refresh, setOpenStepUp, go }} />}
         {tab === "delegate" && <Delegate device={device} merchants={merchants} onDone={async () => { await refresh(); go("home"); }} />}
-        {tab === "history" && <History payments={payments} onOpen={setOpenPayment} />}
+        {tab === "history" && <History payments={payments} stepUps={stepUps} onOpen={setOpenPayment} onApprove={setOpenStepUp} />}
         {tab === "all" && <All device={device} mandates={mandates} merchants={merchants} />}
       </main>
       {openStepUp && device && <StepUpSheet s={openStepUp} device={device} onClose={async () => { setOpenStepUp(null); await refresh(); }} />}
@@ -269,6 +271,7 @@ function Delegate({ device, merchants, onDone }: { device: DeviceKey | null; mer
         <div className="field"><label htmlFor="hf">이 시간대 밖이면 나에게 다시 묻기</label><div className="btn-row"><input id="hf" type="time" aria-label="시작" value={d.hoursFrom ?? "07:00"} onChange={(e) => setD({ ...d, hoursFrom: e.target.value })} /><input type="time" aria-label="끝" value={d.hoursTo ?? "23:00"} onChange={(e) => setD({ ...d, hoursTo: e.target.value })} /></div></div>
         <div className="field" style={{ marginBottom: 0 }}><label htmlFor="until">언제까지</label><input id="until" type="date" value={d.validUntilDate} onChange={(e) => setD({ ...d, validUntilDate: e.target.value })} /></div>
       </Card>
+      {!device && <div className="alert err"><h3>기기 키가 준비되지 않았어요</h3><p className="small muted">이 브라우저의 기기 키가 은행에 등록돼야 위임장에 서명할 수 있어요. 홈 화면 위쪽의 안내를 확인해 주세요.</p></div>}
       {preview && <>
         <div className="section-title">이렇게 맡깁니다</div>
         <Card>
@@ -284,17 +287,17 @@ function Delegate({ device, merchants, onDone }: { device: DeviceKey | null; mer
 }
 
 // ---------- 이력 ----------
-function History({ payments, onOpen }: { payments: Payment[]; onOpen: (p: Payment) => void }) {
+function History({ payments, stepUps, onOpen, onApprove }: { payments: Payment[]; stepUps: StepUp[]; onOpen: (p: Payment) => void; onApprove: (s: StepUp) => void }) {
   return (
     <>
-      <div className="merchant-intro"><strong>AI가 요청한 결제</strong><span>승인된 결제도, 은행이 막은 결제도 모두 남아요. 하나를 누르면 증거를 직접 검증해요.</span></div>
+      <div className="merchant-intro"><strong>AI가 요청한 결제</strong><span>AI는 맡긴 범위 안에서 알아서 결제해요. 처음 보는 가게, 정해 둔 금액을 넘는 결제, 정해 둔 시간대 밖일 때만 멈추고 여기서 승인을 받아요. 은행이 막은 결제도 모두 남아요. 끝난 결제를 누르면 제대로 처리됐는지 확인할 수 있어요.</span></div>
       {payments.length === 0 ? <Card><p className="small muted">아직 없어요.</p></Card> : (
         <div className="merchant-list">
           {payments.map((p) => { const [tone, label] = DECISION_BADGE[p.decision]; return (
-            <button className="merchant-row" key={p.paymentId} onClick={() => onOpen(p)}>
+            <button className="merchant-row" key={p.paymentId} onClick={() => { const s = p.decision === "STEP_UP_REQUIRED" ? stepUps.find((x) => x.challenge.paymentId === p.paymentId) : undefined; if (s) onApprove(s); else onOpen(p); }}>
               <ImAvatar size={48} />
               <span className="stack" style={{ flex: 1, minWidth: 0 }}><strong>{p.merchantName ?? p.merchantId}</strong><span>{time(p.createdAt)}{p.reason ? ` · ${p.reason}` : ""}</span><em className="amount">{won(p.totalKrw)}</em></span>
-              <span className={`badge ${tone}`}>{label}</span><span className="row-chevron" aria-hidden>›</span>
+              <span className={`badge ${tone}`}>{p.decision === "STEP_UP_REQUIRED" ? (stepUps.some((x) => x.challenge.paymentId === p.paymentId) ? "승인·거절하기" : "확인 시간 지남") : label}</span><span className="row-chevron" aria-hidden>›</span>
             </button>); })}
         </div>
       )}
@@ -305,7 +308,7 @@ function History({ payments, onOpen }: { payments: Payment[]; onOpen: (p: Paymen
 // ---------- 전체: 기기 키, 철회된 위임 포함 목록, 시연 도구 ----------
 function All({ device, mandates, merchants }: { device: DeviceKey | null; mandates: MandateView[]; merchants: MerchantInfo[] }) {
   const [msg, setMsg] = useState<string | null>(null);
-  const anchor = async () => { try { const r = await api.anchor(); setMsg(r.count ? `기록 ${r.count}건을 묶어 체인에 올렸어요. 루트 ${r.root?.slice(0, 16)}…` : "새로 올릴 기록이 없어요(주기 앵커가 이미 올렸을 수 있어요)."); } catch (e) { setMsg(`앵커 실패: 체인이 떠 있는지 확인하세요 (${(e as Error).message})`); } };
+  const anchor = async () => { try { const r = await api.anchor(); setMsg(r.count ? `기록 ${r.count}건을 블록체인에 확정했어요.` : "새로 확정할 기록이 없어요(1분마다 자동으로 확정돼요)."); } catch (e) { setMsg(`확정하지 못했어요. 블록체인 서버가 켜져 있는지 확인하세요 (${(e as Error).message})`); } };
   return (
     <>
       <div className="more-profile"><strong>시연 사용자 <span>님</span></strong></div>
@@ -326,8 +329,8 @@ function All({ device, mandates, merchants }: { device: DeviceKey | null; mandat
       </div>
       <div className="section-title" style={{ marginTop: 22 }}>🎬 시연 도구</div>
       <Card>
-        <p className="small muted" style={{ marginBottom: 12, lineHeight: 1.6 }}>게이트웨이가 1분마다 기록 묶음의 Merkle Root를 로컬 체인(모의)에 올려요. 바로 올리려면 누르세요. 금액·가맹점·개인정보는 올라가지 않아요.</p>
-        <button className="btn ghost sm" onClick={anchor}>지금 앵커하기</button>
+        <p className="small muted" style={{ marginBottom: 12, lineHeight: 1.6 }}>은행이 나중에 기록을 몰래 고치지 못하도록, 1분마다 기록을 모아 요약값(지문)만 블록체인(모의)에 확정해 둬요. 바로 확정하려면 누르세요. 금액·가맹점·개인정보는 올라가지 않아요.</p>
+        <button className="btn ghost sm" onClick={anchor}>기록 지금 확정하기</button>
         {msg && <p className="small muted" style={{ marginTop: 10 }}>{msg}</p>}
       </Card>
     </>

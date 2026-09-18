@@ -1,25 +1,41 @@
 #!/bin/sh
-# 시연 환경 한 번에 띄우기(전부 모의). 로그는 .demo-logs/. 끝낼 때: scripts/demo.sh stop
+# 시연 환경 띄우기(전부 모의). 로그는 .demo-logs/.
+#   scripts/demo.sh            켜기. 블록체인 서버가 이미 켜져 있으면 그대로 두고 위임장·결제 기록을 이어서 쓴다.
+#   scripts/demo.sh --fresh    처음부터. 블록체인과 기록을 모두 지우고 새로 시작한다.
+#   scripts/demo.sh stop       앱·은행·가맹점·에이전트만 끈다. 블록체인은 켜 둬서 다음에 켜면 기록이 남아 있다.
+#   scripts/demo.sh stop --all 블록체인까지 모두 끈다. 다음에 켜면 기록이 초기화된다(로컬 체인은 꺼지면 내용이 사라진다).
 # 포트: 체인 8546(8545는 다른 프로젝트가 쓸 수 있다), 가맹점 8801~8804, 게이트웨이 8790, 에이전트 8795, 앱 5183.
-# 로컬 체인은 띄울 때마다 비어 있으므로 게이트웨이 DB도 매번 새로 시작한다(기기 키는 브라우저에 남는다).
 cd "$(dirname "$0")/.." || exit 1
 LOGS=.demo-logs; mkdir -p "$LOGS"
 export ANCHOR_RPC_URL="${ANCHOR_RPC_URL:-http://127.0.0.1:8546}"
-stop() { [ -f "$LOGS/pids" ] && while read -r p; do kill "$p" 2>/dev/null; done < "$LOGS/pids"; rm -f "$LOGS/pids"; }
-if [ "$1" = "stop" ]; then stop; echo "멈췄다"; exit 0; fi
-stop
-rm -rf gateway/data ledger/data
+stop_services() { [ -f "$LOGS/pids" ] && while read -r p; do kill "$p" 2>/dev/null; done < "$LOGS/pids"; rm -f "$LOGS/pids"; }
+stop_chain() { [ -f "$LOGS/chain.pid" ] && kill "$(cat "$LOGS/chain.pid")" 2>/dev/null; rm -f "$LOGS/chain.pid"; pkill -f "hardhat node --port 8546" 2>/dev/null; true; }
+chain_alive() { [ -f "$LOGS/chain.pid" ] && kill -0 "$(cat "$LOGS/chain.pid")" 2>/dev/null && nc -z 127.0.0.1 8546 2>/dev/null; }
 bg() { name=$1; shift; "$@" > "$LOGS/$name.log" 2>&1 & echo $! >> "$LOGS/pids"; }
 wait_port() { i=0; while ! nc -z 127.0.0.1 "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && { echo "포트 $1 대기 실패. $LOGS 확인"; exit 1; }; sleep 0.5; done; }
 
-bg chain sh -c "cd ledger/chain && exec npx hardhat node --port 8546"
-wait_port 8546
-# 포트가 열려도 노드가 RPC를 받기까지 잠깐 걸릴 수 있어 몇 번 다시 시도한다
-n=0; until node ledger/scripts/deploy.ts; do n=$((n+1)); [ $n -ge 10 ] && { echo "배포 실패. $LOGS/chain.log 확인"; exit 1; }; sleep 1; done
+if [ "$1" = "stop" ]; then
+  stop_services
+  if [ "$2" = "--all" ]; then stop_chain; echo "모두 껐다(다음에 켜면 기록이 초기화된다)"; else echo "껐다. 블록체인은 켜 둬서 다음에 켜면 기록이 남아 있다(모두 끄려면 stop --all)"; fi
+  exit 0
+fi
+stop_services
+
+if [ "$1" = "--fresh" ] || ! chain_alive || [ ! -f ledger/data/chain.json ]; then
+  [ "$1" = "--fresh" ] && echo "처음부터 시작한다(기록을 지운다)" || echo "블록체인 서버가 꺼져 있어 새로 시작한다(이전 기록은 이어 쓸 수 없어 지운다)"
+  stop_chain
+  rm -rf gateway/data ledger/data
+  sh -c "cd ledger/chain && exec npx hardhat node --port 8546" > "$LOGS/chain.log" 2>&1 & echo $! > "$LOGS/chain.pid"
+  wait_port 8546
+  # 포트가 열려도 노드가 RPC를 받기까지 잠깐 걸릴 수 있어 몇 번 다시 시도한다
+  n=0; until node ledger/scripts/deploy.ts 2>/dev/null; do n=$((n+1)); [ $n -ge 10 ] && { echo "배포 실패. $LOGS/chain.log 확인"; exit 1; }; sleep 1; done
+else
+  echo "켜져 있는 블록체인과 이전 기록을 이어서 쓴다(처음부터 하려면 --fresh)"
+fi
 # 분쟁 판정 화면이 "알려진 레지스트리 주소"만 읽도록 앱에 알려 준다
 node -e "console.log('VITE_REGISTRY_ADDRESS=' + require('./ledger/data/chain.json').address)" > app/.env.local
 bg merchants node merchants/src/server.ts;  wait_port 8804
 bg gateway node gateway/src/server.ts;      wait_port 8790
 bg agent node --env-file-if-exists=.env agent/src/server.ts; wait_port 8795
 bg app npm --prefix app run dev -- --host 127.0.0.1 --port 5183 --strictPort; wait_port 5183
-echo "준비됨: http://127.0.0.1:5183  (로그 $LOGS/, 종료 scripts/demo.sh stop)"
+echo "준비됨: http://127.0.0.1:5183  (로그 $LOGS/, 끄기 scripts/demo.sh stop)"

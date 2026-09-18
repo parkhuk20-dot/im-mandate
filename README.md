@@ -19,7 +19,7 @@ npm install && npm --prefix ledger/chain install && npm --prefix app install
 scripts/demo.sh
 ```
 
-`http://127.0.0.1:5183`을 연다. 끝낼 때는 `scripts/demo.sh stop`. 띄울 때마다 로컬 체인과 게이트웨이 DB가 새로 시작된다(브라우저의 기기 키는 남는다). 다른 브라우저로 바꿔 열면 "기존 기기의 서명이 필요"하다고 나오니 `scripts/demo.sh`를 다시 실행한다.
+`http://127.0.0.1:5183`을 연다. 다시 켜도 위임장·결제 기록이 이어진다(블록체인 서버를 켜 둔다). 처음부터 하려면 `scripts/demo.sh --fresh`. 끄기는 `scripts/demo.sh stop`(블록체인은 켜 둠), 모두 끄려면 `scripts/demo.sh stop --all`(다음에 켜면 기록 초기화). 처음 연 브라우저가 기기로 등록되므로, 다른 브라우저에서는 위임장에 서명할 수 없다.
 
 에이전트를 Claude Sonnet으로 돌리려면 `.env`의 `ANTHROPIC_API_KEY`에 Anthropic 호환 키를 넣는다(주소 `ANTHROPIC_BASE_URL`, 모델 `ANTHROPIC_MODEL=claude-sonnet-4`는 채워져 있다). 키가 없으면 모의 계획으로 돈다. 바꾼 뒤에는 `scripts/demo.sh`를 다시 실행한다.
 

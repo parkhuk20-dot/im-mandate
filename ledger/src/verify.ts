@@ -7,7 +7,7 @@ import type { CartMandate, IntentMandate, MerchantEntry, Receipt } from "./types
 export type Verdict = "OK" | "BLOCKED" | "MISMATCH" | "TAMPERED" | "SCOPE_VIOLATION" | "PENDING";
 export const VERDICT_LABEL: Record<Verdict, string> = {
   OK: "범위 안 정상 실행", BLOCKED: "범위 밖이라 차단됨", MISMATCH: "가맹점 확약과 불일치", TAMPERED: "기록 변조 감지",
-  SCOPE_VIOLATION: "범위 밖 실행 의심", PENDING: "판정 보류",
+  SCOPE_VIOLATION: "범위 밖 실행 의심", PENDING: "아직 확인 중",
 };
 export type CheckLine = { name: string; ok: boolean | null; detail?: string }; // null = 확인할 수 없음
 type Sig = { alg: "ES256" | "Ed25519"; publicKeyId: string; sig: string };
@@ -71,7 +71,7 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
     if (!add(`${tag}: 본문 해시`, leaf === leafHash && leaf === p?.leafHash, leaf === leafHash ? undefined : "본문이 기록 당시의 해시와 다르다")) tampered = true;
     const prev = ev.records[i - 1];
     if (prev && prev.seq + 1 === r.seq && !add(`${tag}: 앞 기록과의 사슬`, r.prevRecordHash === (await hashCanonical((({ leafHash: _l, batchId: _b, ...x }) => x)(prev))))) tampered = true;
-    if (!p || p.anchor.status !== "ANCHORED" || !p.merkleRoot || !batchId) { add(`${tag}: 앵커`, null, "아직 앵커되지 않음"); pending = true; continue; }
+    if (!p || p.anchor.status !== "ANCHORED" || !p.merkleRoot || !batchId) { add(`${tag}: 체인에 확정`, null, "아직 체인에 확정되지 않음(1분마다 자동으로 확정)"); pending = true; continue; }
     const rootOk = (await merkleRootFrom(leaf, p.proof)) === p.merkleRoot;
     if (!add(`${tag}: Merkle 포함 증명`, rootOk)) tampered = true;
     anchorRef = p.anchor.ref ?? null;
@@ -126,7 +126,7 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
   const verdict: Verdict = tampered ? "TAMPERED" : pending || decision === "STEP_UP_REQUIRED" ? "PENDING"
     : decision === "DENIED" ? (reason?.startsWith("CART_") || !cartOk ? "MISMATCH" : "BLOCKED")
     : !scopeOk ? "SCOPE_VIOLATION" : "OK";
-  return { verdict, label: VERDICT_LABEL[verdict], reason: verdict !== "PENDING" ? reason : decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : `아직 앵커되지 않았거나 체인을 읽지 못했다(게이트웨이 결정: ${decision}${reason ? ` ${reason}` : ""})`, checks, chainMandateStatus };
+  return { verdict, label: VERDICT_LABEL[verdict], reason: verdict !== "PENDING" ? reason : decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : `기록이 아직 체인에 확정되지 않았어요. 1분 안에 자동으로 확정되고, 그러면 결과가 나와요(은행의 결정: ${decision === "DENIED" ? "막음" : decision === "APPROVED" ? "결제함" : decision}${reason ? ` ${reason}` : ""})`, checks, chainMandateStatus };
 }
 
 // ---------- 체인 읽기(EVM JSON-RPC, fetch만) ----------

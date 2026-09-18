@@ -22,16 +22,18 @@ export function Dispute({ payment, onClose }: { payment: Payment; onClose: () =>
     try { const e = await api.evidence(payment.paymentId); setEv(e); setRes(await verifyEvidence(e, FILE_MODE ? fileReader() : evmReader("/rpc", import.meta.env.VITE_REGISTRY_ADDRESS))); } catch (e) { setMsg((e as Error).message); }
   }, [payment.paymentId]);
   useEffect(() => { void load(); }, [load]);
-  const anchorAndRetry = async () => { setMsg(null); try { await api.anchor(); } catch (e) { setMsg(`앵커 실패 (${(e as Error).message})`); } await load(); };
+  const anchorAndRetry = async () => { setMsg(null); try { await api.anchor(); } catch (e) { setMsg(`확정하지 못했어요 (${(e as Error).message})`); } await load(); };
 
   const req = ev?.records.find((r) => r.kind === "PAYMENT_REQUEST"), stepUp = ev?.records.find((r) => r.kind === "STEP_UP" && r.decision === "APPROVED");
   return (
     <div className="sheet-back" role="dialog" aria-modal aria-label="분쟁 판정">
       <div className="sheet">
-        <h2>이 결제, 증거는 무엇을 가리키나</h2>
-        <p className="small muted" style={{ lineHeight: 1.6 }}>{payment.merchantName ?? payment.merchantId} · {won(payment.totalKrw)} · 은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 Root도 은행 서버가 내준 앵커 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}</p>
+        <h2>이 결제, 제대로 처리됐나요?</h2>
+        <p className="small muted" style={{ lineHeight: 1.6 }}>{payment.merchantName ?? payment.merchantId} · {won(payment.totalKrw)} · 은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 기록 요약값도 은행 서버가 내준 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}</p>
         {res ? <div className={`verdict ${VERDICT_CLASS[res.verdict]}`}>{res.label}<small>{res.reason ? `사유: ${res.reason} · ` : ""}법적 책임 판단이 아니라 증거가 가리키는 것입니다</small></div> : <div className="verdict pending">검증하는 중…</div>}
-        {res?.verdict === "PENDING" && <button className="btn ghost sm" style={{ alignSelf: "center" }} onClick={anchorAndRetry}>지금 앵커하고 다시 판정</button>}
+        {res?.verdict === "PENDING" && res.reason !== "사용자 확인 대기 중" && <div className="card cashback-card" style={{ marginBottom: 0 }}>
+          <p className="small muted" style={{ lineHeight: 1.6, marginBottom: 10 }}>은행이 나중에 이 기록을 몰래 고치지 못하도록, 기록을 모아 1분마다 블록체인에 "확정"해 둬요. 이 결제는 아직 확정 전이라 결과를 기다리는 중이에요. 기다리기 싫으면 지금 확정할 수 있어요.</p>
+          <button className="btn ghost sm" onClick={anchorAndRetry}>지금 확정하고 다시 확인하기</button></div>}
         {msg && <div className="alert err" style={{ marginBottom: 0 }}><h3>{msg}</h3></div>}
 
         {ev && req && <div className="evidence">
