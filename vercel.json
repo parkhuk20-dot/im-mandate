@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm --prefix app ci && npm --prefix app run build",
+  "outputDirectory": "app/dist",
+  "framework": null,
+  "build": { "env": { "VITE_GATEWAY_URL": "/api/gw", "VITE_AGENT_URL": "/api/agent", "VITE_CHAIN_MODE": "file" } }
+}

@@ -57,7 +57,7 @@ export default function App() {
   const go = (t: Tab) => { setTab(t); window.scrollTo(0, 0); };
   return (
     <div className="app-shell">
-      <div className="mock-banner">⚠︎ 모의(Mock) 환경 · 실제 결제·지역화폐·가맹점과 연결되지 않습니다</div>
+      <div className="mock-banner">⚠︎ 모의(Mock) 환경 · 실제 결제·지역화폐·가맹점과 연결되지 않습니다{import.meta.env.VITE_CHAIN_MODE === "file" && " · 배포본: 체인 없음, 기록은 서버가 다시 뜨면 초기화"}</div>
       <div className={`appbar ${tab === "home" ? "brand" : ""}`}>
         {tab === "home" ? <ImLogo /> : <h1>{TABS.find(([k]) => k === tab)![1]}</h1>}
         <span className="sub-right"><span className="who-pill">시연 사용자 · 기기 키 {device ? device.publicKeyId.slice(2, 8) : "…"}</span></span>

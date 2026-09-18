@@ -3,7 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Payment } from "./api.ts";
 import { toSentence, won } from "./mandate.ts";
-import { evmReader, verifyEvidence, type Evidence, type Verdict } from "../../ledger/src/verify.ts";
+import { evmReader, verifyEvidence, type ChainReader, type Evidence, type Verdict } from "../../ledger/src/verify.ts";
+
+// 로컬 시연: 체인 노드(/rpc)에서 Root를 읽는다. 배포본(VITE_CHAIN_MODE=file): 체인이 없어 서버가 내준 앵커 파일을 읽는다 — 그만큼 은행을 믿어야 한다.
+const FILE_MODE = import.meta.env.VITE_CHAIN_MODE === "file";
+const fileReader = (): ChainReader => ({
+  root: async (_ref, batchId) => (await api.anchors()).anchors.find((a) => a.batchId === batchId)?.root ?? null,
+  mandateStatus: async (_ref, hash) => ({ status: (await api.anchors()).mandates[hash]?.status ?? "UNKNOWN" }),
+});
 
 const VERDICT_CLASS: Record<Verdict, string> = { OK: "ok", BLOCKED: "blocked", MISMATCH: "mismatch", TAMPERED: "tampered", SCOPE_VIOLATION: "tampered", PENDING: "pending" };
 const STEP_NAME = ["에이전트 일치", "① 위임장 서명", "② 체인의 철회 상태", "③ 유효 기간", "④ 가맹점·동작 범위", "⑤ 가맹점 서명", "⑥ 1회 한도", "⑦ 월 누적 한도·잔액", "⑧ 단계 상승 필요 여부"];
@@ -12,7 +19,7 @@ type Result = Awaited<ReturnType<typeof verifyEvidence>>;
 export function Dispute({ payment, onClose }: { payment: Payment; onClose: () => void }) {
   const [ev, setEv] = useState<Evidence | null>(null), [res, setRes] = useState<Result | null>(null), [msg, setMsg] = useState<string | null>(null);
   const load = useCallback(async () => {
-    try { const e = await api.evidence(payment.paymentId); setEv(e); setRes(await verifyEvidence(e, evmReader("/rpc", import.meta.env.VITE_REGISTRY_ADDRESS))); } catch (e) { setMsg((e as Error).message); }
+    try { const e = await api.evidence(payment.paymentId); setEv(e); setRes(await verifyEvidence(e, FILE_MODE ? fileReader() : evmReader("/rpc", import.meta.env.VITE_REGISTRY_ADDRESS))); } catch (e) { setMsg((e as Error).message); }
   }, [payment.paymentId]);
   useEffect(() => { void load(); }, [load]);
   const anchorAndRetry = async () => { setMsg(null); try { await api.anchor(); } catch (e) { setMsg(`앵커 실패 (${(e as Error).message})`); } await load(); };
@@ -22,7 +29,7 @@ export function Dispute({ payment, onClose }: { payment: Payment; onClose: () =>
     <div className="sheet-back" role="dialog" aria-modal aria-label="분쟁 판정">
       <div className="sheet">
         <h2>이 결제, 증거는 무엇을 가리키나</h2>
-        <p className="small muted" style={{ lineHeight: 1.6 }}>{payment.merchantName ?? payment.merchantId} · {won(payment.totalKrw)} · 은행이 준 자료를 이 브라우저가 다시 계산했어요. 체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침).</p>
+        <p className="small muted" style={{ lineHeight: 1.6 }}>{payment.merchantName ?? payment.merchantId} · {won(payment.totalKrw)} · 은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 Root도 은행 서버가 내준 앵커 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}</p>
         {res ? <div className={`verdict ${VERDICT_CLASS[res.verdict]}`}>{res.label}<small>{res.reason ? `사유: ${res.reason} · ` : ""}법적 책임 판단이 아니라 증거가 가리키는 것입니다</small></div> : <div className="verdict pending">검증하는 중…</div>}
         {res?.verdict === "PENDING" && <button className="btn ghost sm" style={{ alignSelf: "center" }} onClick={anchorAndRetry}>지금 앵커하고 다시 판정</button>}
         {msg && <div className="alert err" style={{ marginBottom: 0 }}><h3>{msg}</h3></div>}

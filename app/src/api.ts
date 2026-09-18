@@ -34,6 +34,8 @@ export const api = {
   payments: () => call<{ payments: Payment[] }>(GW, "GET", "/payments").then((r) => r.payments),
   evidence: (paymentId: string) => call<Evidence>(GW, "GET", `/payments/${paymentId}/evidence`),
   anchor: () => call<{ batchId: string | null; root: string | null; count: number }>(GW, "POST", "/anchor", {}),
+  // 배포본 전용: 체인 노드가 없어 이 서버가 내준 앵커 파일에서 Root를 읽는다(로컬 시연은 체인에서 직접 읽는다).
+  anchors: () => call<{ anchors: { batchId: string; root: string }[]; mandates: Record<string, { status: string }> }>(GW, "GET", "/anchors"),
   run: (request: string, mode?: "mock") => call<RunResult>(AGENT, "POST", "/run", { request, ...(mode ? { mode } : {}) }),
   resume: (paymentId: string) => call<{ decision: string; merchantConfirmed: boolean }>(AGENT, "POST", "/resume", { paymentId }),
 };
