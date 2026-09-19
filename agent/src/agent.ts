@@ -93,7 +93,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
     return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
   }
-  if (/과태료|납부|고지서|수수료|공과금/.test(request)) { // S1
+  if (/과태료|납부|고지서|수수료|공과금|요금/.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));
     if (!x) return "납부를 맡기신 위임장이 없어요.";
     const [base, ...chosen] = request.split(/\.\s*선택:\s*/), last = chosen.at(-1)?.trim() ?? "";
@@ -120,7 +120,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const leftover = base!.trim()
       .replace(/(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/, "")
       .replace(/주정차|주차|위반|과태료|증명서|발급|수수료|고지서|공과금|밀린|요금/g, "")
-      .replace(/지금|바로|빨리|얼른|좀|이번\s*달|이번\s*주|(?:감면|감경|납부)?\s*기한\s*(?:안에|내에|전에)|\d+\s*일\s*까지|전에|먼저|가장\s*급한|급한|것|거/g, "")
+      .replace(/지금|바로|빨리|얼른|좀|대신|이번\s*달|이번\s*주|(?:감면|감경|납부)?\s*기한\s*(?:안에|내에|전에)|\d+\s*일\s*까지|전에|먼저|가장\s*급한|급한|것|거/g, "")
       .replace(/[\s,.!~은는이가을를도의에]/g, "");
     const payVerb = /(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/.test(base!.trim()) && leftover === "";
     const chosenBill = last ? cands.find((b) => last.includes(b.title)) : undefined;
@@ -294,7 +294,7 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
   run.allowPayment = paymentAsked(request); // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
-  const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
+  const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금|요금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
   try { message = byRules ? await runMock(run, request) : await runModel(run, request, undefined, meta); }
   catch (e) { // 상류 오류 문구에는 키 조각이 들어갈 수 있어 찍지 않는다
