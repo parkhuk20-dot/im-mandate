@@ -19,7 +19,7 @@ export const TEMPLATES: Draft[] = [
 export const CATEGORY_NAME: Record<string, string> = { food_delivery: "배달 음식 업종", local_currency: "지역화폐 충전", public_admin: "행정 납부" };
 export const ACTION_NAME: Record<Action, string> = { order: "주문", topup: "충전", pay_bill: "납부" };
 export const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
-const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
+export const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
 
 // KST 오프셋 ISO. 브라우저 시간대와 무관하게 +09:00으로 쓴다.
 export const kstIso = (d = new Date()) => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 19) + "+09:00";
