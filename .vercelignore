@@ -1,0 +1,7 @@
+# CLI 배포 때 올리지 않는다(키는 Vercel 환경변수로만)
+.env
+.env.*
+!.env.example
+.agents/
+.claude/
+skills-lock.json
