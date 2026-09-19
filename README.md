@@ -14,6 +14,7 @@
 - 명세(정본): [docs/spec.md](docs/spec.md)
 - 제출 문서: [제안서](docs/제안서.md) · [시연 대본](docs/시연대본.md) · [예상 질문과 답](docs/예상질문과답.md)
 - 진행 상황과 바뀐 점: [docs/진행상황.md](docs/진행상황.md)
+- 대구로와 엮은 배달 주문 연동안: [docs/대구로-연동안.md](docs/대구로-연동안.md)
 - 조사: [docs/research/](docs/research) · 검토: [docs/reviews/](docs/reviews)
 
 ## 무엇을 하나
