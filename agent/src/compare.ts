@@ -33,20 +33,25 @@ export const CUISINES: { key: string; re: RegExp }[] = [
   { key: "중식", re: /중식|중국|중화|짜장|짬뽕|탕수육/ },
   { key: "한식", re: /한식|비빔밥|찌개|국밥/ },
   { key: "분식", re: /분식|김밥|떡볶이/ },
-  { key: "면", re: /국수|칼국수|면\s?요리|면류/ },
-  { key: "일식", re: /일식|초밥|스시|돈가스|돈까스|라멘|우동/ },
-  { key: "양식", re: /양식|피자|파스타|햄버거|버거/ },
+  { key: "면", re: /(?<!쌀)국수|칼국수|면\s?요리|면류/ },
+  { key: "일식", re: /일식|초밥|스시|돈가스|돈까스|카츠|라멘|우동/ },
+  { key: "양식", re: /양식|피자|파스타|스파게티|리조또|스테이크|햄버거|버거/ },
+  { key: "세계요리", re: /세계요리|쌀국수|베트남|커리|카레|인도|태국/ },
 ];
-type Store = { name: string; cuisine?: string; etaMin?: number; deliveryFeeKrw: number; localCurrencyDiscountKrw: number; menu: { sku: string; name: string; priceKrw: number }[] };
+type Store = { name: string; area?: string; cuisine?: string; etaMin?: number; deliveryFeeKrw: number; localCurrencyDiscountKrw: number; menu: { sku: string; name: string; priceKrw: number }[] };
 export type OrderOption = { merchantId: string; store: Store; menu: Store["menu"][number]; total: number; eta: number };
 
+const DISH_SYNONYMS = [/파스타|스파게티/, /돈가스|돈까스|카츠/, /카레|커리/, /짜장/, /짬뽕/, /초밥|스시/, /햄버거|버거/];
 export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number) {
-  const pref = CUISINES.find((c) => c.re.test(request))?.key ?? null;
+  const prefDef = CUISINES.find((c) => c.re.test(request)) ?? null, pref = prefDef?.key ?? null;
   const fast = /빨리|급해|빠른|서둘/.test(request), cheap = /싸게|저렴|아껴/.test(request);
   const w = fast ? { price: 25, eta: 45, pref: 20, disc: 10 } : cheap ? { price: 65, eta: 5, pref: 20, disc: 10 } : { price: 50, eta: 20, pref: 20, disc: 10 };
   const all: OrderOption[] = merchants.flatMap((v) => ((v.catalog?.stores ?? []) as Store[]).flatMap((s) => s.menu.map((mn) => ({ merchantId: v.merchantId, store: s, menu: mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw, eta: s.etaMin ?? 40 }))));
   const named = all.filter((o) => request.includes(o.menu.name)); // 메뉴 이름을 말했으면 그 메뉴가 선호
-  const wants = (o: OrderOption) => (named.length ? named.includes(o) : pref ? o.store.cuisine === pref : true);
+  // 음식 종류(중식·일식…)를 말했으면 그 업종, 요리 이름(초밥·짜장…)을 말했으면 그 요리(동의어 포함)만 선호로 본다
+  const word = prefDef ? request.match(prefDef.re)![0] : null;
+  const dish = word && !/^(중식|중국|중화|한식|일식|양식|세계요리|분식|베트남|인도|태국|면\s?요리|면류)$/.test(word) ? new RegExp(DISH_SYNONYMS.find((g) => g.test(word))?.source ?? word) : null;
+  const wants = (o: OrderOption) => (named.length ? named.includes(o) : dish ? dish.test(o.menu.name) : prefDef ? o.store.cuisine === prefDef.key || prefDef.re.test(o.menu.name) : true);
   const within = all.filter((o) => o.total <= budget);
   const minTotal = Math.min(...within.map((o) => o.total)), minEta = Math.min(...within.map((o) => o.eta)), maxDisc = Math.max(0, ...within.map((o) => o.store.localCurrencyDiscountKrw));
   const score = (o: OrderOption) => round1(w.price * (minTotal / o.total) + w.eta * (minEta / o.eta) + w.pref * (wants(o) ? 1 : 0) + w.disc * (maxDisc ? o.store.localCurrencyDiscountKrw / maxDisc : 0));
@@ -54,20 +59,20 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.o.total - b.o.total || a.o.eta - b.o.eta);
   const eligible = scored.filter((x) => x.score !== null && wants(x.o));
   const best = eligible[0] ?? null;
-  const prefLabel = named.length ? named[0]!.menu.name : pref;
+  const prefLabel = named.length ? named[0]!.menu.name : dish ? word : pref;
   const rows = scored.map((x) => ({
     label: `${x.o.store.name} ${x.o.menu.name}`,
-    cells: [won(x.o.total), won(x.o.store.deliveryFeeKrw), x.o.store.localCurrencyDiscountKrw ? `-${won(x.o.store.localCurrencyDiscountKrw)}` : "-", `${x.o.eta}분`, x.o.store.cuisine ?? "-"],
+    cells: [won(x.o.total), won(x.o.store.deliveryFeeKrw), x.o.store.localCurrencyDiscountKrw ? `-${won(x.o.store.localCurrencyDiscountKrw)}` : "-", `${x.o.eta}분`, `${x.o.store.cuisine ?? "-"}${x.o.store.area ? ` · ${x.o.store.area}` : ""}`],
     ...(x.score !== null ? { score: x.score } : { note: "예산 초과" }),
   }));
   const reason = best
-    ? `${best.o.store.name} ${best.o.menu.name}: 합계 ${won(best.o.total)} · ${best.o.eta}분 도착${prefLabel ? ` · ${prefLabel} 선호에 맞음` : ""} → 점수 ${best.score}로 1위`
-    : prefLabel && !all.some(wants) ? `등록된 가게 중에 ${prefLabel} 메뉴가 없어요`
+    ? `${best.o.store.name} ${best.o.menu.name}: 합계 ${won(best.o.total)} · ${best.o.eta}분 도착${prefLabel ? ` · ${prefLabel} 선호에 맞음` : ""} → ${best.score}점으로 1위`
+    : prefLabel && !all.some(wants) ? `등록된 가게 중에 ${prefLabel} 메뉴가 없어요${pref && dish && all.some((o) => o.store.cuisine === pref) ? `(${pref}은 다른 메뉴가 있어요)` : ""}`
     : prefLabel ? `예산 ${won(budget)} 안에서 ${prefLabel} 메뉴를 찾지 못했어요` : `예산 ${won(budget)} 안에서 주문할 수 있는 메뉴가 없어요`;
   const comparison: Comparison = {
     kind: "order", title: `배달 메뉴 ${all.length}개 비교`, criteria: ["가격", "배달비", "도착시간", "할인", prefLabel ? `선호(${prefLabel})` : "선호"],
     weights: `가격 ${w.price} · 도착 ${w.eta} · 선호 ${w.pref} · 할인 ${w.disc}${fast ? " (빨리)" : cheap ? " (저렴하게)" : ""}`,
-    columns: ["합계", "배달비", "할인", "도착", "종류"], rows, pick: best ? scored.indexOf(best) : null, reason, inputs: null, basis: null,
+    columns: ["합계", "배달비", "할인", "도착", "종류"], rows, pick: best ? scored.indexOf(best) : null, reason, inputs: (merchants.map((v) => v.catalog?.source).find(Boolean) as string | undefined) ?? null, basis: null,
   };
   return { best: best?.o ?? null, comparison, pref: prefLabel };
 }

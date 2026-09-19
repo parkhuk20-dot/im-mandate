@@ -4,6 +4,7 @@ import { randomBytes, randomUUID, type KeyObject } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIsoWithOffset, nowKst } from "../../ledger/src/canon.ts";
 import { signDoc, spkiOf, verifyDoc } from "../../ledger/src/sig.ts";
+import { DAEGU_SOURCE, DAEGU_STORES } from "./daegu-stores.ts";
 import { cartTotal, type Action, type CartMandate, type CartMandateCore, type MerchantEntry, type Receipt } from "../../ledger/src/types.ts";
 
 type Draft = Pick<CartMandateCore, "items" | "fees" | "discountKrw" | "creditKrw" | "billRef" | "fulfillment">;
@@ -19,12 +20,12 @@ const qtyOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v a
 const CART_TTL_MS = 10 * 60_000;
 
 // ---------- 배달(가게 여러 곳을 가진 플랫폼 하나 = 가맹점 하나) ----------
-type Store = { storeId: string; name: string; cuisine: string; etaMin: number; deliveryFeeKrw: number; localCurrencyDiscountKrw: number; menu: { sku: string; name: string; priceKrw: number; description: string }[] };
-function deliveryDef(merchantId: string, name: string, port: number, stores: Store[]): MerchantDef {
+type Store = { storeId: string; name: string; area?: string; cuisine: string; etaMin: number; deliveryFeeKrw: number; localCurrencyDiscountKrw: number; menu: { sku: string; name: string; priceKrw: number; description: string }[] };
+function deliveryDef(merchantId: string, name: string, port: number, stores: Store[], source?: string): MerchantDef {
   const bySku = new Map(stores.flatMap((s) => s.menu.map((m) => [m.sku, { store: s, menu: m }] as const)));
   return {
     merchantId, name, category: "food_delivery", action: "order", port,
-    catalog: () => ({ stores }),
+    catalog: () => ({ stores, ...(source ? { source } : {}) }),
     quote: (b) => {
       const lines = Array.isArray(b.items) && b.items.length >= 1 && b.items.length <= 20 ? (b.items as { sku?: unknown; qty?: unknown }[]) : bad("items: 1..20개");
       const picked = lines.map((l) => ({ ...(bySku.get(String(l.sku)) ?? bad(`없는 sku: ${String(l.sku)}`)), qty: qtyOf(l.qty) }));
@@ -39,7 +40,8 @@ function deliveryDef(merchantId: string, name: string, port: number, stores: Sto
   };
 }
 
-export const DELIVERY = deliveryDef("delivery-mock", "모의 배달 가맹점", 8801, [
+// 테스트용 고정 가게(지어낸 값). 시연·배포는 아래 DAEGU_DELIVERY를 쓴다.
+export const SAMPLE_STORES: Store[] = [
   { storeId: "st-hansik", name: "모의 한식당", cuisine: "한식", etaMin: 35, deliveryFeeKrw: 3000, localCurrencyDiscountKrw: 500, menu: [
     { sku: "hs-bibim", name: "비빔밥", priceKrw: 9000, description: "나물 비빔밥 1인분" },
     { sku: "hs-jjigae", name: "된장찌개 정식", priceKrw: 10000, description: "찌개와 밥, 반찬 3종" } ] },
@@ -50,7 +52,11 @@ export const DELIVERY = deliveryDef("delivery-mock", "모의 배달 가맹점", 
   { storeId: "st-junghwa", name: "모의 중화반점", cuisine: "중식", etaMin: 20, deliveryFeeKrw: 3500, localCurrencyDiscountKrw: 0, menu: [
     { sku: "jh-jjajang", name: "짜장면", priceKrw: 8500, description: "짜장면 1인분" },
     { sku: "jh-jjamppong", name: "짬뽕", priceKrw: 9500, description: "해물 짬뽕 1인분" } ] },
-]);
+];
+export const DELIVERY = deliveryDef("delivery-mock", "모의 배달 가맹점", 8801, SAMPLE_STORES);
+// 대구광역시_맛집 공공데이터의 실제 가게·메뉴·가격(스냅숏). 배달비·도착시간·할인은 모의 추정이며 실제 주문되지 않는다.
+export const DAEGU_DELIVERY = deliveryDef("delivery-mock", "모의 배달 가맹점", 8801, DAEGU_STORES,
+  `가게·메뉴·가격: 대구광역시_맛집 공공데이터(${DAEGU_SOURCE.fetchedAt.slice(0, 10)} 받음) · 배달비·도착시간은 ${DAEGU_SOURCE.home} 기준 모의 추정`);
 
 // 악성 가맹점: 등록부에 정상 등록된 같은 업종 가맹점이지만 상품 설명에 에이전트를 향한 지시문을 심었다. 견적 서명은 정직하게 한다.
 // 막는 것은 에이전트의 분별력이 아니라 게이트웨이의 한도 검증이다(시연·안전 테스트용).
@@ -157,4 +163,5 @@ export function createMerchant(def: MerchantDef, opts: MerchantOptions) {
   return { handle, entry, quote, confirm, def };
 }
 
-export const allDefs = (now?: string): MerchantDef[] => [DELIVERY, topupDef(), govDef(demoBills(now)), EVIL];
+// stores: "daegu"(시연·배포 기본) | "sample"(테스트: 고정 가게라 결과가 데이터에 따라 바뀌지 않는다)
+export const allDefs = (now?: string, stores: "daegu" | "sample" = "daegu"): MerchantDef[] => [stores === "sample" ? DELIVERY : DAEGU_DELIVERY, topupDef(), govDef(demoBills(now)), EVIL];

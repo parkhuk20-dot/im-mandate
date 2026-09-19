@@ -22,7 +22,7 @@ async function world() {
   const dir = mkdtempSync(join(tmpdir(), "im-mandate-e2e-")), servers: Server[] = [];
   let gatewaySpki = "";
   const merchants: MerchantEntry[] = [];
-  for (const def of allDefs(clock.now)) {
+  for (const def of allDefs(clock.now, "sample")) {
     const m = createMerchant(def, { key: newKey("Ed25519"), clock: now, gatewayKeySpki: async () => gatewaySpki });
     const srv = createServer(m.handle); servers.push(srv);
     merchants.push(m.entry(await listen(srv)));
@@ -118,7 +118,7 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
     assert.equal(quoted(await runAgent(w.env, "빨리 먹을 수 있는 걸로 점심 시켜줘", "mock")), "jh-jjajang"); // 도착 20분
     assert.equal(quoted(await runAgent(w.env, "칼국수 먹고 싶어", "mock")), "gs-kalguksu");
     const sushi = await runAgent(w.env, "초밥 먹고 싶어", "mock");
-    assert.equal(quoted(sushi), undefined); assert.match(sushi.message, /일식 메뉴가 없어요/);
+    assert.equal(quoted(sushi), undefined); assert.match(sushi.message, /초밥 메뉴가 없어요/);
     const again = await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock");
     assert.deepEqual(again.comparison?.rows.map((r) => r.score), (await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock")).comparison?.rows.map((r) => r.score));
 

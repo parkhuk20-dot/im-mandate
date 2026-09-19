@@ -174,7 +174,7 @@ function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: Merc
 const CHAT_KEY = "im-mandate-chat";
 // 세 가지 대표 사례. 각각 AI가 무엇을 비교해 고르는지 보여 준다(자동이체와 다른 점).
 const SCENARIOS = [
-  { key: "order", icon: "🍽", title: "배달", compares: "가격 · 배달비 · 도착시간 · 할인 · 선호", asks: ["2만 원 안에서 점심 시켜줘", "중국집 음식 먹고 싶어", "빨리 오는 걸로 점심 시켜줘"] },
+  { key: "order", icon: "🍽", title: "배달", compares: "가격 · 배달비 · 도착시간 · 할인 · 선호", asks: ["2만 원 안에서 점심 시켜줘", "파스타 먹고 싶어", "쌀국수 먹고 싶어"] },
   { key: "bill", icon: "🧾", title: "과태료·공과금", compares: "납부기한 · 감면 여부 · 금액 · 잔액", asks: ["이번 달 과태료 기한 안에 내줘", "증명서 수수료 내줘"] },
   { key: "topup", icon: "💳", title: "지역화폐 충전", compares: "현재 잔액 · 예정 결제 · 충전 혜택 · 월 한도", asks: ["이번 주 예정 결제에 맞춰 지역화폐 충전해줘"] },
 ];

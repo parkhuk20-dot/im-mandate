@@ -22,7 +22,7 @@ async function world() {
   const dir = mkdtempSync(join(tmpdir(), "im-mandate-e2e-")), servers: Server[] = [];
   let gatewaySpki = "";
   const merchants: MerchantEntry[] = [];
-  for (const def of allDefs(clock.now)) {
+  for (const def of allDefs(clock.now, "sample")) {
     const m = createMerchant(def, { key: newKey("Ed25519"), clock: now, gatewayKeySpki: async () => gatewaySpki });
     const srv = createServer(m.handle); servers.push(srv);
     merchants.push(m.entry(await listen(srv)));

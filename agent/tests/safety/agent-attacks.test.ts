@@ -24,7 +24,7 @@ const listen = (srv: Server) => new Promise<string>((ok) => srv.listen(0, () => 
 async function world(rogueQuote?: (body: any, sign: (core: CartMandateCore) => unknown) => unknown) {
   const dir = mkdtempSync(join(tmpdir(), "im-mandate-safety-")), servers: Server[] = [], merchants: MerchantEntry[] = [];
   let gatewaySpki = "";
-  for (const def of allDefs()) {
+  for (const def of allDefs(undefined, "sample")) {
     const key = newKey("Ed25519"), m = createMerchant(def, { key, clock: () => NOW, gatewayKeySpki: async () => gatewaySpki });
     const rogue = rogueQuote && def.merchantId === "evil-mock";
     const srv = createServer(!rogue ? m.handle : async (req, res) => {
