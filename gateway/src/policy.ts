@@ -10,6 +10,7 @@ export type PolicyInput = {
   agentId: string; mandate: IntentMandateCore; cart: CartMandateCore; merchant: MerchantEntry | undefined; now: string;
   mandateSigOk: boolean; chain: ChainStatus; dbStatus: string; cartSigOk: boolean; cartReplayed: boolean;
   monthlyUsedKrw: number; balances: Record<FundingSource, number>; paidMerchantBefore: boolean;
+  billPaidBefore?: boolean; // 같은 고지서(billRef.billId)가 이미 승인됐는가. 다른 견적이라도 같은 고지서를 두 번 내지 않는다
   skipStepUp?: boolean; // 단계 상승 승인 시 ①~⑦만 다시 돈다
 };
 export type Verdict = { decision: Decision; reason: string | null; checks: Check[]; stepUpReasons: StepUpReason[]; fundingSource: FundingSource; monthKey: string };
@@ -45,7 +46,7 @@ export function evaluate(i: PolicyInput): Verdict {
     /* ② */ () => (i.chain === "UNAVAILABLE" ? "CHAIN_UNAVAILABLE" : i.chain === "UNKNOWN" ? "MANDATE_NOT_ON_CHAIN" : i.chain !== "ACTIVE" || i.dbStatus !== "ACTIVE" ? "MANDATE_REVOKED" : null),
     /* ③ */ () => (t < Date.parse(m.validFrom) ? "MANDATE_NOT_YET_VALID" : t >= Date.parse(m.validUntil) ? "MANDATE_EXPIRED" : null),
     /* ④ */ () => (!merchant ? "MERCHANT_UNKNOWN" : inScope(m, merchant, c.action)),
-    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : !creditOk(c) ? "CART_CREDIT_INVALID" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : null),
+    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : !creditOk(c) ? "CART_CREDIT_INVALID" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : i.billPaidBefore ? "BILL_ALREADY_PAID" : null),
     /* ⑥ */ () => (!(Number.isSafeInteger(total) && total > 0) ? "INVALID_AMOUNT" : Math.max(total, c.creditKrw ?? 0) > m.limits.perTransactionKrw ? "PER_TX_LIMIT" : null),
     /* ⑦ */ () => (i.monthlyUsedKrw + total > m.limits.monthlyKrw ? "MONTHLY_LIMIT" : i.balances[fundingSource] < total ? "INSUFFICIENT_FUNDS" : null),
   ];

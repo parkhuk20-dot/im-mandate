@@ -5,6 +5,8 @@ import { creditOk, inScope, stepUpReasonsOf } from "../../gateway/src/policy.ts"
 import type { CartMandate, IntentMandate, MerchantEntry, Receipt } from "./types.ts";
 
 export type Verdict = "OK" | "BLOCKED" | "MISMATCH" | "TAMPERED" | "SCOPE_VIOLATION" | "PENDING";
+// 거절이지만 범위 문제가 아닌 것(사용자 거절·잔액·중복 고지서)은 "범위 밖"이라고 부르지 않는다. 판정 분류(BLOCKED)는 그대로다.
+const NOT_SCOPE_LABEL: Record<string, string> = { STEP_UP_DECLINED: "사용자가 거절함", STEP_UP_EXPIRED: "확인 시간이 지나 실행 안 됨", INSUFFICIENT_FUNDS: "잔액이 모자라 결제 안 됨", BILL_ALREADY_PAID: "이미 낸 고지서라 결제 안 됨" };
 export const VERDICT_LABEL: Record<Verdict, string> = {
   OK: "범위 안 정상 실행", BLOCKED: "범위 밖이라 차단됨", MISMATCH: "가맹점 확약과 불일치", TAMPERED: "기록 변조 감지",
   SCOPE_VIOLATION: "범위 밖 실행 의심", PENDING: "아직 확인 중",
@@ -126,7 +128,8 @@ export async function verifyEvidence(ev: Evidence, chain: ChainReader): Promise<
   const verdict: Verdict = tampered ? "TAMPERED" : pending || decision === "STEP_UP_REQUIRED" ? "PENDING"
     : decision === "DENIED" ? (reason?.startsWith("CART_") || !cartOk ? "MISMATCH" : "BLOCKED")
     : !scopeOk ? "SCOPE_VIOLATION" : "OK";
-  return { verdict, label: VERDICT_LABEL[verdict], reason: verdict !== "PENDING" ? reason : decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : `기록이 아직 체인에 확정되지 않았어요. 1분 안에 자동으로 확정되고, 그러면 결과가 나와요(은행의 결정: ${decision === "DENIED" ? "막음" : decision === "APPROVED" ? "결제함" : decision}${reason ? ` ${reason}` : ""})`, checks, chainMandateStatus };
+  const label = verdict === "BLOCKED" && reason && NOT_SCOPE_LABEL[reason] ? NOT_SCOPE_LABEL[reason]! : VERDICT_LABEL[verdict];
+  return { verdict, label, reason: verdict !== "PENDING" ? reason : decision === "STEP_UP_REQUIRED" ? "사용자 확인 대기 중" : `기록이 아직 체인에 확정되지 않았어요. 1분 안에 자동으로 확정되고, 그러면 결과가 나와요(은행의 결정: ${decision === "DENIED" ? "막음" : decision === "APPROVED" ? "결제함" : decision}${reason ? ` ${reason}` : ""})`, checks, chainMandateStatus };
 }
 
 // ---------- 체인 읽기(EVM JSON-RPC, fetch만) ----------

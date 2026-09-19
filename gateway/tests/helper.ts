@@ -60,7 +60,7 @@ export async function startApp(over: { clock?: { now: string }; wrapAnchor?: (a:
     const d = { items: [{ sku: "sku-1", name: "비빔밥", unitPriceKrw, qty }], fees: action === "order" ? [{ name: "배달비", amountKrw: 3_000 }] : [], discountKrw: action === "order" ? 500 : 0 };
     const core: CartMandateCore = {
       type: "im-mandate/cart/v1", cartId: "cart_" + randomUUID(), merchantId, action, ...d, totalKrw: cartTotal(d), creditKrw: action === "topup" ? unitPriceKrw * qty : null,
-      billRef: action === "pay_bill" ? { billId: "bill-1", dueDate: "2026-10-31" } : null, fulfillment: { type: action === "order" ? "delivery" : "none", addressRef: action === "order" ? "addr-home" : null },
+      billRef: action === "pay_bill" ? { billId: "bill-" + randomUUID(), dueDate: "2026-10-31" } : null, fulfillment: { type: action === "order" ? "delivery" : "none", addressRef: action === "order" ? "addr-home" : null },
       issuedAt: clock.now, expiresAt: nowKst(new Date(Date.parse(clock.now) + 10 * 60_000)), nonce: randomBytes(16).toString("hex"), ...rest,
     };
     return signDoc(core, "merchantSignature", merchantKeys[merchantId] ?? newKey("Ed25519"), "Ed25519");

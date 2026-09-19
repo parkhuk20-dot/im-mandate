@@ -167,6 +167,7 @@ export class Gateway {
       cartReplayed: has("SELECT 1 FROM payments WHERE cart_id = ? AND status = 'APPROVED' AND payment_id IS NOT ?", cart.cartId, selfPaymentId ?? ""),
       monthlyUsedKrw: this.monthlyUsed(row.mandate_id, monthKeyKst(now)), balances: this.balances(row.principal_id),
       paidMerchantBefore: has("SELECT 1 FROM payments WHERE mandate_id = ? AND merchant_id = ? AND status = 'APPROVED'", row.mandate_id, cart.merchantId),
+      billPaidBefore: !!cart.billRef && has("SELECT 1 FROM payments WHERE principal_id = ? AND merchant_id = ? AND status = 'APPROVED' AND json_extract(cart, '$.billRef.billId') = ? AND payment_id IS NOT ?", row.principal_id, cart.merchantId, cart.billRef.billId, selfPaymentId ?? ""),
     });
   }
   // 잔액 이동 + 영수증. tx 안에서만. 잔액이 음수가 되면 CHECK 제약이 던져 전체가 롤백된다.

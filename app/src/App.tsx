@@ -9,6 +9,12 @@ import { ImAvatar, ImMark } from "./ImMark.tsx";
 
 type Tab = "home" | "delegate" | "history" | "all";
 const REASON_KO: Record<string, string> = { OVER_AMOUNT: "정해 둔 금액을 넘는 결제", FIRST_TIME_MERCHANT: "처음 보는 가게", OUTSIDE_ACTIVE_HOURS: "정해 둔 시간대 밖" };
+// 이력의 거절 사유는 코드 대신 쉬운 말로(코드는 결제를 눌러 여는 검증 화면에 그대로 있다)
+const DENY_KO: Record<string, string> = {
+  PER_TX_LIMIT: "1회 한도 초과", MONTHLY_LIMIT: "월 한도 초과", INSUFFICIENT_FUNDS: "잔액 부족", BILL_ALREADY_PAID: "이미 낸 고지서",
+  MANDATE_REVOKED: "거둔 위임", MANDATE_EXPIRED: "기간이 끝난 위임", MANDATE_NOT_YET_VALID: "아직 시작 전인 위임", MERCHANT_NOT_ALLOWED: "허락하지 않은 가게", ACTION_NOT_ALLOWED: "허락하지 않은 종류",
+  CART_SIGNATURE_INVALID: "가게가 확인한 금액과 다름", CART_EXPIRED: "견적 시간 지남", CHAIN_UNAVAILABLE: "위임 상태 확인 불가", STEP_UP_DECLINED: "내가 거절함", STEP_UP_EXPIRED: "확인 시간 지남",
+};
 const DECISION_BADGE: Record<Payment["decision"], [string, string]> = { APPROVED: ["ok", "결제됨"], DENIED: ["warn", "차단됨"], STEP_UP_REQUIRED: ["pending", "확인 대기"] };
 const time = (iso: string) => `${Number(iso.slice(5, 7))}.${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`;
 
@@ -207,7 +213,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
               {x.res?.pendingPaymentId && (() => { // 사용자 확인이 필요한 결제: 대화 안에서 바로 승인·거절
                 const id = x.res.pendingPaymentId, s = stepUps.find((v) => v.challenge.paymentId === id), p = payments.find((v) => v.paymentId === id);
                 if (s) return <div className="bubble-actions"><button className="btn dark sm" onClick={() => openStepUp(s)}>금액 확인하고 승인</button><button className="btn ghost sm" onClick={() => decline(id)}>거절</button></div>;
-                const [tone, label] = p && p.decision !== "STEP_UP_REQUIRED" ? DECISION_BADGE[p.decision] : ["neutral", "확인 시간이 지났어요"];
+                const [tone, label] = !p ? ["neutral", "확인하는 중…"] : p.decision !== "STEP_UP_REQUIRED" ? DECISION_BADGE[p.decision] : ["neutral", "확인 시간이 지났어요"];
                 return <div className="bubble-actions"><span className={`badge ${tone}`}>{label}</span></div>;
               })()}
               {x.res?.question && i === log.length - 1 && (() => { // 되물음에 답하는 선택 버튼. 에이전트는 이전 대화를 기억하지 않으므로 원래 요청에 선택을 붙여 보낸다
@@ -314,7 +320,7 @@ function History({ payments, stepUps, onOpen, onApprove }: { payments: Payment[]
           {payments.map((p) => { const [tone, label] = DECISION_BADGE[p.decision]; return (
             <button className="merchant-row" key={p.paymentId} onClick={() => { const s = p.decision === "STEP_UP_REQUIRED" ? stepUps.find((x) => x.challenge.paymentId === p.paymentId) : undefined; if (s) onApprove(s); else onOpen(p); }}>
               <ImAvatar size={48} />
-              <span className="stack" style={{ flex: 1, minWidth: 0 }}><strong>{p.merchantName ?? p.merchantId}</strong><span>{time(p.createdAt)}{p.reason ? ` · ${p.reason}` : ""}</span><em className="amount">{won(p.totalKrw)}</em></span>
+              <span className="stack" style={{ flex: 1, minWidth: 0 }}><strong>{p.merchantName ?? p.merchantId}</strong><span>{time(p.createdAt)}{p.reason ? ` · ${DENY_KO[p.reason] ?? "은행이 막음"}` : ""}</span><em className="amount">{won(p.totalKrw)}</em></span>
               <span className={`badge ${tone}`}>{p.decision === "STEP_UP_REQUIRED" ? (stepUps.some((x) => x.challenge.paymentId === p.paymentId) ? "승인·거절하기" : "확인 시간 지남") : label}</span><span className="row-chevron" aria-hidden>›</span>
             </button>); })}
         </div>

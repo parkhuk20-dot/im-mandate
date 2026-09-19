@@ -8,11 +8,12 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, createPrivateKey, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { Redis } from "@upstash/redis";
 import { createApp } from "../gateway/src/server.ts";
 import { FileAnchorAdapter } from "../ledger/src/anchor.ts";
 import { spkiOf } from "../ledger/src/sig.ts";
-import type { MerchantEntry } from "../ledger/src/types.ts";
+import type { CartMandate, MerchantEntry } from "../ledger/src/types.ts";
 import { allDefs, createMerchant } from "../merchants/src/merchants.ts";
 import { runAgent } from "../agent/src/agent.ts";
 import { AgentRun } from "../agent/src/tools.ts";
@@ -89,8 +90,18 @@ async function pushNow(w: World, sid: string) {
   await redis.expire(snapKey(sid), TTL_SEC);
   w.ver = ver;
 }
-// 응답이 끝난 뒤 올린다(끝나기 전에 올리면 트랜잭션 도중 파일을 읽을 수 있다).
-const afterWrite = (res: ServerResponse, w: World, sid: string) => new Promise<void>((ok) => res.on("finish", () => { push(w, sid).then(ok, (e) => { console.error("[deploy] Redis 저장 실패:", (e as Error).message); ok(); }); }));
+// 응답을 보내기 직전에 올린다. 보낸 뒤에 올리면 브라우저의 다음 요청이 다른 인스턴스에서 옛 판을 읽는다(방금 만든 확인 요청이 안 보이는 등).
+// 게이트웨이는 트랜잭션을 끝낸 뒤에 응답을 쓰므로 end 시점에 파일을 읽어도 된다.
+function saveBeforeEnd(res: ServerResponse, w: World, sid: string): () => Promise<void> {
+  const end = res.end.bind(res) as (...a: unknown[]) => ServerResponse;
+  let done: Promise<void> | null = null;
+  res.end = ((...a: unknown[]) => {
+    // 배포본에는 1분 주기 앵커가 없다(요청이 없을 때 도는 프로세스가 없다). 쓰기마다 바로 확정해서 분쟁 화면이 "확정 전"에 머물지 않게 한다.
+    done = w.app.gateway.ledger.anchor().catch((e) => console.error("[deploy] 앵커 실패:", (e as Error).message)).then(() => push(w, sid)).catch((e) => console.error("[deploy] Redis 저장 실패:", (e as Error).message)).then(() => { end(...a); });
+    return res;
+  }) as typeof res.end;
+  return () => done ?? Promise.resolve();
+}
 
 // 배포에서는 이 서버가 방문자 공간의 앵커 파일을 그대로 내준다. 브라우저 검증기는 그 파일에서 요약값을 읽는다(로컬 시연처럼 체인 노드에서 읽는 것이 아니다).
 const readAnchors = (dir: string) => {
@@ -115,12 +126,20 @@ function world(base: string, sid: string): World {
   if (!existsSync(gatewayKeyPath)) writeFileSync(gatewayKeyPath, seededKey("gateway").export({ type: "pkcs8", format: "pem" }) as string, { mode: 0o600 });
   const gatewaySpki = () => Promise.resolve(spkiOf(seededKey("gateway")));
   const merchants = new Map<string, (req: IncomingMessage, res: ServerResponse) => Promise<void>>(), entries: MerchantEntry[] = [];
-  for (const def of allDefs()) {
+  // 가맹점 상태(고지서 납부 여부)는 메모리에만 있어 인스턴스가 바뀌면 사라진다. 고지서 날짜는 방문자가 처음 온 시각 기준으로 고정하고,
+  // 납부 여부는 아래에서 게이트웨이의 승인 기록으로 되살린다. 그러지 않으면 낸 과태료가 다시 "미납"으로 보인다.
+  const dbPath = `${dir}/gateway.db`;
+  let firstSeen: string | undefined;
+  if (existsSync(dbPath)) { const d = new DatabaseSync(dbPath, { readOnly: true }); try { firstSeen = (d.prepare("SELECT MIN(created_at) AS t FROM device_keys").get() as { t: string | null } | undefined)?.t ?? undefined; } catch {} finally { d.close(); } }
+  const defs = allDefs(firstSeen);
+  for (const def of defs) {
     const m = createMerchant(def, { key: seededKey(def.merchantId), gatewayKeySpki: gatewaySpki });
     merchants.set(def.merchantId, m.handle);
     entries.push(m.entry(`${base}/api/m/${sid}/${def.merchantId}`)); // 이 주소는 에이전트(서버 안)만 쓴다
   }
-  const app = createApp({ dbPath: `${dir}/gateway.db`, gatewayKeyPath, anchor: new FileAnchorAdapter(`${dir}/chain/anchors.json`), merchants: entries, agentTokens: { [`agent.${sid}`]: "im-mandate-agent" } });
+  const app = createApp({ dbPath, gatewayKeyPath, anchor: new FileAnchorAdapter(`${dir}/chain/anchors.json`), merchants: entries, agentTokens: { [`agent.${sid}`]: "im-mandate-agent" } });
+  for (const r of app.gateway.ledger.db.prepare("SELECT merchant_id, cart FROM payments WHERE status = 'APPROVED' AND json_extract(cart, '$.billRef') IS NOT NULL").all() as { merchant_id: string; cart: string }[])
+    defs.find((d) => d.merchantId === r.merchant_id)?.onConfirmed?.(JSON.parse(r.cart) as CartMandate);
   const w = { app, merchants, dir, ver: 0 };
   worlds.set(sid, w);
   return w;
@@ -159,9 +178,9 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
       const w = await pull(base, sid);
       if (path === "/gw/anchors") return json(res, 200, readAnchors(w.dir));
       const headers = VISITOR.test(session) ? { ...req.headers, "x-session": "demo-session-u1" } : req.headers;
-      const saved = req.method === "POST" ? afterWrite(res, w, sid) : null;
+      const saved = req.method === "POST" ? saveBeforeEnd(res, w, sid) : null;
       await w.app.handle(withBody(req, path.slice(3) + search, headers), res);
-      if (saved) await saved;
+      if (saved) await saved();
     });
   }
 

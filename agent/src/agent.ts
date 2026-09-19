@@ -45,7 +45,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
   if (/과태료|납부|고지서|수수료/.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));
     if (!x) return "납부를 맡기신 위임장이 없어요.";
-    const bills = ((x.catalog?.bills ?? []) as any[]).filter((b) => b.status === "UNPAID" && (!/과태료/.test(request) || /과태료/.test(b.title)));
+    const bills = ((x.catalog?.bills ?? []) as any[]).filter((b) => b.status === "UNPAID" && (!/과태료|수수료/.test(request) || (/과태료/.test(request) && /과태료/.test(b.title)) || (/수수료/.test(request) && /수수료/.test(b.title))));
     if (bills.length === 0) return "지금 낼 고지서가 없어요.";
     bills.sort((a, b) => Date.parse(a.reducedUntil ?? a.dueDate) - Date.parse(b.reducedUntil ?? b.dueDate)); // 감경 기한·납부기한이 가까운 것부터
     const b = bills[0];
@@ -61,9 +61,11 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
   }
   if (/점심|저녁|시켜|주문|배달/.test(request)) { // S2
     const budget = parseWon(request, new RegExp(AMOUNT)) ?? Infinity;
-    const options = merchants.filter((v) => v.actions.includes("order") && pick(v, "order")).flatMap((v) => ((v.catalog?.stores ?? []) as any[]).flatMap((s) => (s.menu as any[]).map((mn) => ({ v, s, mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw }))));
+    const allowed = merchants.filter((v) => v.actions.includes("order") && pick(v, "order"));
+    if (allowed.length === 0) return "주문을 맡기신 위임장이 없어요.";
+    const options = allowed.flatMap((v) => ((v.catalog?.stores ?? []) as any[]).flatMap((s) => (s.menu as any[]).map((mn) => ({ v, s, mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw }))));
     const best = options.filter((o) => o.total <= budget).sort((a, b) => a.total - b.total)[0];
-    if (!best) return "맡기신 범위와 예산 안에서 주문할 수 있는 메뉴를 찾지 못했어요.";
+    if (!best) return "예산 안에서 주문할 수 있는 메뉴를 찾지 못했어요.";
     return `${options.length}개 메뉴를 배달비·할인까지 비교했더니 ${best.s.name} ${best.mn.name}이 가장 저렴해요. ` + (await pay(best.v, "order", { items: [{ sku: best.mn.sku, qty: 1 }] }, `${best.mn.name} 주문`));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");

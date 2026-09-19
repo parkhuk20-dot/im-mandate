@@ -174,6 +174,16 @@ test("cartId 재사용: 승인된 Cart를 새 멱등키로 다시 보내면 CART
   assert.deepEqual(await t.wallet(), { walletKrw: 18_000, accountKrw: 490_000 });
 }));
 
+test("같은 고지서를 다른 견적으로 다시 내면 BILL_ALREADY_PAID. 잔액은 한 번만 빠진다", withApp(async (t) => {
+  const m = await t.issue(t.GOV), billRef = { billId: "bill-parking-1", dueDate: "2026-10-31" };
+  assert.equal((await t.pay(m.mandateId, t.quote("gov-mock", { unitPriceKrw: 32_000, billRef }))).body.decision, "APPROVED");
+  const before = await t.wallet();
+  const r = await t.pay(m.mandateId, t.quote("gov-mock", { unitPriceKrw: 32_000, billRef }));
+  assert.equal(r.body.decision, "DENIED"); assert.equal(r.body.reason, "BILL_ALREADY_PAID");
+  assert.deepEqual(await t.wallet(), before);
+  assert.equal((await t.pay(m.mandateId, t.quote("gov-mock", { unitPriceKrw: 1_000 }))).body.decision, "APPROVED"); // 다른 고지서는 된다
+}));
+
 test("기록 실패 시 결제 중단: records INSERT가 실패하면 500, 잔액·결제 행 그대로. 복구 뒤 같은 멱등키로 승인", withApp(async (t) => {
   const m = await t.issue(t.GOV), cart = t.quote("gov-mock", { unitPriceKrw: 32_000 });
   t.db.exec("CREATE TRIGGER records_fail BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT, 'disk full'); END");

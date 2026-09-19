@@ -21,6 +21,7 @@ export function explain(reason: string, m?: MandateView): string {
     ACTION_NOT_ALLOWED: "허락하신 종류의 결제가 아니라서 하지 않았어요.",
     CART_SIGNATURE_INVALID: "가게가 확인해 준 금액과 달라서 은행이 결제를 막았어요.",
     INSUFFICIENT_FUNDS: "잔액이 모자라서 결제하지 못했어요.",
+    BILL_ALREADY_PAID: "이미 낸 고지서라서 다시 내지 않았어요.",
     CHAIN_UNAVAILABLE: "위임 상태를 확인할 수 없어서 안전하게 결제를 멈췄어요.",
   };
   return t[reason] ?? `은행이 결제를 거절했어요(${reason}).`;

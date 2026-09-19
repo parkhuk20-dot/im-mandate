@@ -151,7 +151,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | ② | **체인**의 `status(mandateHash)`가 ACTIVE. DB 상태가 REVOKED여도 거절. 체인을 읽지 못하면 거절 | `MANDATE_REVOKED` / `MANDATE_NOT_ON_CHAIN` / `CHAIN_UNAVAILABLE` |
 | ③ | `validFrom <= now < validUntil` | `MANDATE_NOT_YET_VALID` / `MANDATE_EXPIRED` |
 | ④ | 가맹점이 등록부에 있고, `scope`의 지정 ID 또는 업종에 걸리며, `cart.action ∈ scope.actions`이고 그 가맹점이 그 동작을 하는 곳 | `MERCHANT_UNKNOWN` / `MERCHANT_NOT_ALLOWED` / `ACTION_NOT_ALLOWED` |
-| ⑤ | Cart 해시 재계산, 등록부 공개키로 `merchantSignature` 검증, 합계 재계산, 만료, `cartId` 재사용 | `CART_SIGNATURE_INVALID` / `CART_TOTAL_MISMATCH` / `CART_CREDIT_INVALID` / `CART_EXPIRED` / `CART_REPLAYED` |
+| ⑤ | Cart 해시 재계산, 등록부 공개키로 `merchantSignature` 검증, 합계 재계산, 만료, `cartId` 재사용, 같은 고지서(`billRef.billId`)의 기존 승인 | `CART_SIGNATURE_INVALID` / `CART_TOTAL_MISMATCH` / `CART_CREDIT_INVALID` / `CART_EXPIRED` / `CART_REPLAYED` / `BILL_ALREADY_PAID`(같은 고지서가 이미 승인됨) |
 | ⑥ | `0 < totalKrw`, 그리고 `max(totalKrw, creditKrw) <= perTransactionKrw` | `INVALID_AMOUNT` / `PER_TX_LIMIT` |
 | ⑦ | 같은 트랜잭션 안에서 `이번 달(KST) 승인 합계 + totalKrw <= monthlyKrw`, 자금원 잔액 확인 | `MONTHLY_LIMIT` / `INSUFFICIENT_FUNDS` |
 | ⑧ | 단계 상승 사유(`OVER_AMOUNT`, `FIRST_TIME_MERCHANT`, `OUTSIDE_ACTIVE_HOURS`)가 있으면 실행하지 않고 챌린지 발급 | `STEP_UP_REQUIRED`(거절 아님) |
