@@ -55,7 +55,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const asksToCharge = /충전\s*(?:해|시켜|좀|부탁)|채워/.test(request) && !/내역|얼마나|알려|조회|확인만|했(?:어|나|니)/.test(request);
     if (!asksToCharge) return `지금 지역화폐 잔액은 ${won(walletKrw)}이에요. 충전은 "3만 원 충전해줘", "이번 주 예정 결제에 맞춰 충전해줘"처럼 말씀해 주시면 할게요.`;
     const threshold = parseWon(request, new RegExp(AMOUNT + "\\s*(?:밑|아래|미만|이하)"));
-    if (/충전\s*안\s*함|충전하지\s*마|취소/.test(request)) return "충전하지 않을게요.";
+    if (/충전\s*안\s*함|안\s*해|하지\s*마|말아|마세요|말고|취소/.test(request) && !/선택:\s*\d/.test(request)) return "충전하지 않을게요.";
     const said = saidWon(request);
     if (threshold === null && said === null) {
       // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정하되, AI가 정한 금액은 결제하지 않고 한 번 확인받는다.
@@ -72,6 +72,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     // 애매하면 결제가 아니라 확인 쪽으로 간다. 선택 버튼이 보낸 문장("선택:")만 이미 고른 것으로 본다.
     // 즉시 결제는 명령형 어미로 끝나는 요청(해줘·해주세요·부탁해요)이나 선택 버튼 문장뿐이다. 나머지(망설임·질문·명사로 끝남)는 전부 묻는다.
     // 질문 표지 검사는 이중 방어로 둔다("해줘야 할까?"처럼 명령 어미가 섞인 질문).
+    if (threshold !== null && walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`; // 조건이 거짓이면 묻기 전에 끝
     const chosen = /선택:/.test(request);
     const commandEnd = /(?:해\s*줘요?|해\s*주세요|해\s*줘라|부탁(?:해|해요|드려요|드립니다|합니다))[\s.!~]*$/.test(request);
     if (!chosen && (!commandEnd || /할까|해야|해도|될까|되나|하나|괜찮|할지|모르겠|고민|\?/.test(request))) {
