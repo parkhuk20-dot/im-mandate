@@ -109,6 +109,9 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     };
     // 고른 것: "N개 모두 납부하기" 또는 고지서 이름
     if (/내지 않음/.test(last)) return "내지 않을게요.";
+    // 내지 말라는 말, 나중에 내라는 말은 지금 결제하지 않는다(예약 납부는 없다). 선택 버튼 문장도 원래 요청 기준으로 본다
+    if (/안\s*내|못\s*내|내지\s*말|말고|마세요|하지\s*마|취소/.test(base!)) return "내지 않을게요.";
+    if (/나중|다음\s*(?:주|달|번)|내일|모레|주말|\d+\s*일\s*(?:에|날|쯤)|월말|월초/.test(base!)) return "지금은 내지 않았어요. 정해 주신 때에 맞춰 내는 예약 납부는 아직 없어요. 그때 다시 말씀해 주세요.";
     const wantAll = /모두 납부/.test(last);
     if (wantAll && cands.length === 2) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); } // 목록에서 보여 준 대로 2건일 때만
     // 바로 내는 것은 "내줘·납부해줘·결제해줘·처리해줘"로 끝나는 명령뿐이다. 확인·조회·알려·내역·얼마·정리가 들어가면 조회로 보고 묻는다(안전 검토 6차 재검토)
