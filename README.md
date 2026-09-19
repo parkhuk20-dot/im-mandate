@@ -135,7 +135,7 @@ node scripts/fetch-daegu-food.ts && node scripts/build-daegu-stores.ts
 ## 문서
 
 - **명세(정본):** [docs/spec.md](docs/spec.md) — 시나리오 S1~S4, 스키마, 검증 순서, 거절 사유 코드
-- **제안서:** [docs/제안서.md](docs/제안서.md) · **시연 대본:** [docs/시연대본.md](docs/시연대본.md) · **예상 질문:** [docs/예상질문과답.md](docs/예상질문과답.md)
+- **제안서:** [docs/제안서.md](docs/제안서.md)
 - **대구로 연동안:** [docs/대구로-연동안.md](docs/대구로-연동안.md) — 배달의민족·요기요·쿠팡이츠 연결 가능성 포함
 - **AI 역할 구분:** [docs/AI-역할-고도화.md](docs/AI-역할-고도화.md)
 - **조사:** [docs/research/](docs/research) · **안전·심사 검토:** [docs/reviews/](docs/reviews)

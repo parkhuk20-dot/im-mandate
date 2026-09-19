@@ -7,3 +7,5 @@ skills-lock.json export-ignore
 .vercelignore export-ignore
 .vercel/ export-ignore
 scripts/make-submission.sh export-ignore
+docs/시연대본.md export-ignore
+docs/예상질문과답.md export-ignore
