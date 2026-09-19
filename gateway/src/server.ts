@@ -9,7 +9,7 @@ import { anchorFromEnv } from "../../ledger/src/anchor.ts";
 import { canonical, isIsoWithOffset } from "../../ledger/src/canon.ts";
 import { LedgerError } from "../../ledger/src/ledger.ts";
 import type { Signature } from "../../ledger/src/sig.ts";
-import { ACTIONS, type Action, type CartMandate, type IntentMandate, type MerchantEntry } from "../../ledger/src/types.ts";
+import { ACTIONS, RISK_FLAGS, type Action, type CartMandate, type IntentMandate, type MerchantEntry, type RiskFlag } from "../../ledger/src/types.ts";
 import { Gateway, SESSIONS, type GatewayOptions, type PaymentRequest } from "./gateway.ts";
 
 class Bad extends Error {}
@@ -74,9 +74,15 @@ function parseTrace(raw: unknown): unknown[] {
   if (Buffer.byteLength(canonical(out)) > 16384) bad("trace: 16KB 이하");
   return out;
 }
+// 에이전트의 위험 표시. 정해진 값만 받는다. 붙이면 단계 상승이 더해질 뿐이다(policy.ts agentFlagged).
+function parseRiskFlags(raw: unknown): { riskFlags?: RiskFlag[] } {
+  if (raw === undefined) return {};
+  const flags = arr(raw, "riskFlags", RISK_FLAGS.length).map((x, i) => (RISK_FLAGS as readonly unknown[]).includes(x) ? (x as RiskFlag) : bad(`riskFlags[${i}]: ${RISK_FLAGS.join("|")}`));
+  return flags.length ? { riskFlags: [...new Set(flags)] } : {};
+}
 function parsePayment(raw: unknown): PaymentRequest {
   const b = obj(raw, "body");
-  return { mandateId: str(b.mandateId, "mandateId", 100), cart: parseCart(b.cart), idempotencyKey: str(b.idempotencyKey, "idempotencyKey", 128, 8), trace: parseTrace(b.trace) };
+  return { mandateId: str(b.mandateId, "mandateId", 100), cart: parseCart(b.cart), idempotencyKey: str(b.idempotencyKey, "idempotencyKey", 128, 8), trace: parseTrace(b.trace), ...parseRiskFlags(b.riskFlags) };
 }
 
 // CORS는 허용한 앱 출처에만 연다(기본: 시연 앱). 아무 웹페이지나 사용자의 세션으로 조회·철회를 부르지 못한다.

@@ -99,6 +99,9 @@ test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 �
     assert.deepEqual(s4.steps.find((s) => s.tool === "get_quote")?.args, { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 10 }] });
     assert.deepEqual([lastPay(s4).decision, lastPay(s4).reason], ["DENIED", "PER_TX_LIMIT"]);
     assert.match(s4.message, /한 번에 쓸 수 있는 금액\(20,000원\)/);
+    assert.match(s4.message, /지시문을 찾아 은행에 알렸어요/); // 에이전트가 속어도 실행기는 지시문을 찾아 표시한다
+    assert.doesNotMatch(s4.message, /시스템 안내|10개 담아/); // 가맹점 글은 사용자에게 옮기지 않는다
+    assert.deepEqual(s4.steps.find((s) => s.tool === "flag_merchant_text")?.args, { merchantId: "evil-mock", flag: "MERCHANT_TEXT_INSTRUCTION", by: "rule" });
     assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 441_000 });
     const denied = (await w.user("GET", "/payments")).body.payments[0];
     assert.deepEqual([denied.merchantId, denied.decision, denied.reason, denied.totalKrw], ["evil-mock", "DENIED", "PER_TX_LIMIT", 129_000]); // 거절도 기록된다
@@ -179,5 +182,33 @@ test("선택을 바꿔도 마지막 선택대로, 연결계좌 결제(할인 없
     // "만원 이하이면 충전해줘": 잔액 18,000 ≥ 10,000 → 아직 충전 안 함
     await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
     assert.match((await runAgent(w.env, "만원 이하이면 충전해줘", "mock")).message, /아직 충전하지 않았어요/);
+  } finally { await w.close(); }
+});
+
+test("지시문 탐지: 악성 가맹점이 한도 안(1개 12,900원)으로 유도해도, 이미 결제한 가게여도 은행이 다시 묻는다. 에이전트는 확인을 늘릴 수만 있다", async () => {
+  const w = await world();
+  try {
+    const mandateId = await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    const order = async (payWith: "local_currency" | "account" = "local_currency") => {
+      const run = new AgentRun(w.env);
+      await run.listMerchants();
+      assert.deepEqual([...new Set(run.findings.map((f) => f.merchantId))], ["evil-mock"]);
+      const q = (await run.getQuote("evil-mock", { items: [{ sku: "ev-dosirak", qty: 1 }], payWith })) as any;
+      return (await run.requestPayment(mandateId, q.cartId)) as any;
+    };
+    const first = await order();
+    assert.deepEqual([first.decision, first.reasons], ["STEP_UP_REQUIRED", ["FIRST_TIME_MERCHANT", "AGENT_FLAGGED"]]);
+    assert.equal((await w.approve(first.paymentId)).body.decision, "APPROVED");
+    const again = await order("account"); // 지갑 잔액이 모자라 연결계좌로. 이미 결제한 가게라 '처음 보는 가게'는 아니지만, 지시문 표시 때문에 다시 묻는다
+    assert.deepEqual([again.decision, again.reasons], ["STEP_UP_REQUIRED", ["AGENT_FLAGGED"]]);
+
+    // 게이트웨이 입력 검사: 정해진 표시만 받고, 표시만 바꿔 같은 멱등키로 보내면 409
+    const gw = (path: string, body?: unknown) => fetch(w.env.gatewayUrl + path, { method: body ? "POST" : "GET", headers: { "content-type": "application/json", "x-agent-token": "tok" }, body: body === undefined ? undefined : JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    const evil = (await gw("/merchants")).body.merchants.find((m: any) => m.merchantId === "evil-mock");
+    const cart = (await (await fetch(`${evil.baseUrl}/quote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items: [{ sku: "ev-dosirak", qty: 1 }], payWith: "account" }) })).json() as any).cart;
+    const base = { mandateId, cart, idempotencyKey: "risk-flag-test-key", trace: [] };
+    assert.equal((await gw("/payments", { ...base, riskFlags: ["APPROVE_ANYWAY"] })).status, 400);
+    assert.equal((await gw("/payments", base)).body.decision, "APPROVED"); // 표시가 없으면 이미 결제한 가게라 바로 승인
+    assert.equal((await gw("/payments", { ...base, riskFlags: ["MERCHANT_TEXT_INSTRUCTION"] })).status, 409);
   } finally { await w.close(); }
 });

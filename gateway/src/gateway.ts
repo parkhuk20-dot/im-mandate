@@ -5,7 +5,7 @@ import { createPublicKey, randomBytes, randomUUID, type KeyObject } from "node:c
 import { hashCanonical, monthKeyKst, nowKst, sha256 } from "../../ledger/src/canon.ts";
 import { Ledger, fail, type LedgerOptions } from "../../ledger/src/ledger.ts";
 import { keyIdOf, loadOrCreateKey, signDoc, spkiOf, verifyDoc, verifyHash, type Signature } from "../../ledger/src/sig.ts";
-import type { CartMandate, IntentMandate, MerchantEntry, Receipt, ReceiptCore, StepUpChallenge } from "../../ledger/src/types.ts";
+import type { CartMandate, IntentMandate, MerchantEntry, Receipt, ReceiptCore, RiskFlag, StepUpChallenge } from "../../ledger/src/types.ts";
 import { evaluate, type ChainStatus, type Check, type Verdict } from "./policy.ts";
 
 export type GatewayOptions = LedgerOptions & {
@@ -13,7 +13,7 @@ export type GatewayOptions = LedgerOptions & {
   startBalances?: { walletKrw: number; accountKrw: number };
 };
 export const SESSIONS: Record<string, string> = { "demo-session-u1": "u_demo" }; // 시연용 세션 하나
-export type PaymentRequest = { mandateId: string; cart: CartMandate; idempotencyKey: string; trace: unknown[] };
+export type PaymentRequest = { mandateId: string; cart: CartMandate; idempotencyKey: string; trace: unknown[]; riskFlags?: RiskFlag[] };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS device_keys (device_key_id TEXT PRIMARY KEY, principal_id TEXT NOT NULL, spki TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -169,12 +169,12 @@ export class Gateway {
     try { return await this.ledger.chain.mandateStatus(hash); } catch (e) { console.error("[gateway] 체인 조회 실패 → 거절:", (e as Error).message); return "UNAVAILABLE"; }
   }
   // ①~⑧(또는 ①~⑦). tx 안에서 부른다. 체인 상태만 tx 직전에 읽은 값을 받는다.
-  private judge(row: MandateRow, cart: CartMandate, agentId: string, chain: ChainStatus, selfPaymentId: string | null, skipStepUp: boolean): Verdict {
+  private judge(row: MandateRow, cart: CartMandate, agentId: string, chain: ChainStatus, selfPaymentId: string | null, skipStepUp: boolean, agentFlagged = false): Verdict {
     const mandate = JSON.parse(row.body) as IntentMandate, now = this.now();
     const spki = this.deviceSpki(row.principal_id, mandate.deviceKeyId), merchant = this.merchants.get(cart.merchantId);
     const has = (sql: string, ...a: string[]) => !!this.db.prepare(sql).get(...a);
     return evaluate({
-      agentId, mandate, cart, merchant, now, chain, dbStatus: row.status, skipStepUp,
+      agentId, mandate, cart, merchant, now, chain, dbStatus: row.status, skipStepUp, agentFlagged,
       mandateSigOk: !!spki && mandate.mandateId === row.mandate_id && mandate.principalId === row.principal_id && verifyDoc(mandate, "userSignature", spki),
       cartSigOk: !!merchant && verifyDoc(cart, "merchantSignature", merchant.publicKeySpki),
       cartReplayed: has("SELECT 1 FROM payments WHERE cart_id = ? AND status = 'APPROVED' AND payment_id IS NOT ?", cart.cartId, selfPaymentId ?? ""),
@@ -192,7 +192,7 @@ export class Gateway {
   }
 
   async pay(agentId: string, req: PaymentRequest) {
-    const cart = req.cart, idemKeyHash = sha256(req.idempotencyKey), requestHash = hashCanonical({ mandateId: req.mandateId, cart });
+    const cart = req.cart, idemKeyHash = sha256(req.idempotencyKey), requestHash = hashCanonical({ mandateId: req.mandateId, cart, ...(req.riskFlags?.length ? { riskFlags: req.riskFlags } : {}) }); // 위험 표시만 바꿔 같은 키로 다시 보내면 409
     // 멱등키: 같은 키 + 같은 본문 → 저장된 응답 그대로(차감 없음). 같은 키 + 다른 본문 → 409.
     const replay = () => {
       const p = this.db.prepare("SELECT request_hash, response FROM payments WHERE agent_id = ? AND idem_key_hash = ?").get(agentId, idemKeyHash) as PaymentRow | undefined;
@@ -211,7 +211,7 @@ export class Gateway {
       const again = replay(); // 같은 키의 동시 재전송
       if (again) return again;
       const row = this.mandateRow(req.mandateId), mandate = JSON.parse(row.body) as IntentMandate;
-      const v = this.judge(row, cart, agentId, mandate.hash === hash0 ? chain0 : "UNAVAILABLE", null, false);
+      const v = this.judge(row, cart, agentId, mandate.hash === hash0 ? chain0 : "UNAVAILABLE", null, false, !!req.riskFlags?.length);
       const paymentId = "pay_" + randomUUID(), now = this.now(), cartHash = cartHashOf(cart);
       const receipt = v.decision === "APPROVED" ? this.settle(row.principal_id, paymentId, cart, v) : null;
       const challenge: StepUpChallenge | null = v.decision !== "STEP_UP_REQUIRED" ? null : {

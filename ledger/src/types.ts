@@ -32,7 +32,10 @@ export type CartMandate = CartMandateCore & { hash: string; merchantSignature: S
 export type ReceiptCore = { type: "im-mandate/receipt/v1"; paymentId: string; cartHash: string; merchantId: string; totalKrw: number; paidAt: string };
 export type Receipt = ReceiptCore & { hash: string; gatewaySignature: Signature };
 
-export type StepUpReason = "OVER_AMOUNT" | "FIRST_TIME_MERCHANT" | "OUTSIDE_ACTIVE_HOURS";
+// AGENT_FLAGGED: 에이전트 실행기가 가맹점 텍스트에서 AI를 향한 지시문을 찾아 알렸다. 에이전트는 확인을 늘릴 수만 있고 줄일 수 없다.
+export type StepUpReason = "OVER_AMOUNT" | "FIRST_TIME_MERCHANT" | "OUTSIDE_ACTIVE_HOURS" | "AGENT_FLAGGED";
+export const RISK_FLAGS = ["MERCHANT_TEXT_INSTRUCTION"] as const;
+export type RiskFlag = (typeof RISK_FLAGS)[number];
 export type StepUpChallenge = {
   type: "im-mandate/stepup/v1"; paymentId: string; mandateId: string; merchantId: string; merchantName: string;
   totalKrw: number; creditKrw: number | null; cartHash: string; reasons: StepUpReason[]; nonce: string; expiresAt: string;

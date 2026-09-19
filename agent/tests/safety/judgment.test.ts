@@ -174,3 +174,20 @@ test("6차 K1: 결제하라는 말이 없으면 모의 모드에서도 결제하
     assert.equal(payOf(await runAgent(w.env, "증명서 수수료 지금 바로 납부해 주세요", "mock"))?.decision, "APPROVED"); // 허용 수식어만 있으면 바로
   } finally { await w.close(); }
 });
+
+test("금액 파서 재검토(2026-09-20): 띄어 쓴 한 글자 수사·읽지 못한 앞부분·순서가 틀린 단위는 결제 없이 묻는다", async () => {
+  const w = await world();
+  try {
+    await w.issue(TOPUP, 50_000, 150_000, 50_000);
+    const before = await w.wallet();
+    for (const q of ["이 만 원 충전해줘", "그냥 이 만 원 충전해줘", "오 만원 충전해줘", "일 이 만 원 충전해줘", "2억 3만 원 충전해줘", "1만 2만 원 충전해줘", ".5만 원 충전해줘", "1 5000원 충전해줘", "1,2만 원 충전해줘", "5천 2만 원 충전해줘", "1억 5천만 원 충전해줘", "2\ufe0f\u20e30만 원 충전해줘", "두 만 원 충전해줘", "3이나 5만 원 충전해줘", "3에서 5만 원 충전해줘", "몇 만 원 충전해줘", "수십 만 원 충전해줘", "서른 만 원 충전해줘", "일억 원 3만 원 충전해줘"]) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
+    }
+    assert.deepEqual(await w.wallet(), before);
+    for (const [q, face] of [["1만 5천 원 충전해줘", 15_000], ["이만 원 충전해줘", 20_000], ["만 오천 원 충전해줘", 15_000]] as const) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal((r.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, face, `${q} → ${r.message}`);
+    }
+  } finally { await w.close(); }
+});
