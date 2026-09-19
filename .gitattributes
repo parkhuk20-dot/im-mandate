@@ -1,0 +1,9 @@
+# 제출 파일(git archive)에는 담지 않는다: AI 작업 지침·에이전트 설정·배포 도구
+CLAUDE.md export-ignore
+.claude/ export-ignore
+.agents/ export-ignore
+skills-lock.json export-ignore
+.gitattributes export-ignore
+.vercelignore export-ignore
+.vercel/ export-ignore
+scripts/make-submission.sh export-ignore
