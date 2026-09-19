@@ -194,7 +194,8 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     else for await (const c of req) { raw += c; if (raw.length > MAX_BODY_BYTES) return json(res, 413, { error: { type: "too_large", message: "요청이 너무 크다" } }); }
     const g = judgeGate(path, req.method ?? "GET", String(req.headers["x-api-key"] ?? "") || undefined, raw, judgeEnvOf(process.env));
     if (!g.ok) return json(res, g.status, { type: "error", error: { type: "judge_relay", message: g.error } });
-    if (redis) { // 접속 코드 하나에 대한 분·일 호출 횟수 제한
+    if (!redis) return json(res, 503, { type: "error", error: { type: "judge_relay", message: "저장소가 없어 횟수 제한을 걸 수 없다. 중계를 쓰지 않는다" } }); // 제한 없이 열지 않는다(안전 검토 9차 M1)
+    { // 접속 코드 하나에 대한 분·일 호출 횟수 제한
       const day = `im-mandate:llm:${g.day}`, min = `im-mandate:llm:${g.day}:${new Date().getUTCHours()}:${new Date().getUTCMinutes()}`;
       const [d, m] = await Promise.all([redis.incr(day), redis.incr(min)]);
       await Promise.all([redis.expire(day, 3 * 86400), redis.expire(min, 120)]);

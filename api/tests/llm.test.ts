@@ -37,10 +37,24 @@ test("중계: 코드·기간·경로·본문 검사", () => {
   }
 });
 
-test("중계: 만료일이 없으면 기간 제한 없음, 한도 기본값", () => {
-  const g = judgeGate("/llm/v1/messages", "POST", "JUDGE-CODE", body({ max_tokens: 100 }), { ...env, until: undefined }, at("2030-01-01"));
+test("중계: 한도 기본값과 max_tokens 통과값", () => {
+  const g = judgeGate("/llm/v1/messages", "POST", "JUDGE-CODE", body({ max_tokens: 100 }), { ...env, until: undefined }, at("2026-10-01"));
   assert.equal(g.ok, true);
   if (!g.ok) return;
   assert.equal(g.body.max_tokens, 100); // 상한보다 작으면 그대로
   assert.deepEqual([g.perDay, g.perMinute], [300, 20]);
+});
+
+test("중계: 서버 도구(web_search 등)는 걸러내고 에이전트 도구만 넘긴다", () => {
+  const tools = [{ type: "web_search_20250305", name: "web_search" }, { name: "get_quote", input_schema: { type: "object" } }];
+  const g = judgeGate("/llm/v1/messages", "POST", "JUDGE-CODE", body({ tools }), env, at("2026-10-01"));
+  assert.equal(g.ok, true);
+  if (!g.ok) return;
+  assert.deepEqual(g.body.tools, [{ name: "get_quote", input_schema: { type: "object" } }]);
+});
+
+test("중계: 만료일을 설정하지 않아도 기본 만료가 있다", () => {
+  const g = judgeGate("/llm/v1/messages", "POST", "JUDGE-CODE", body(), { ...env, until: undefined }, at("2030-01-01"));
+  assert.equal(g.ok, false);
+  if (!g.ok) assert.equal(g.status, 403);
 });
