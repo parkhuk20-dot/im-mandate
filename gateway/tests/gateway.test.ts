@@ -269,7 +269,8 @@ test("단계 상승 동시 승인 두 건이 월 한도를 넘지 못한다", wi
 
 test("충전(S3): 연결계좌에서 결제액 차감, 지갑에 액면 적립. 에이전트는 지갑 잔액만 본다", withApp(async (t) => {
   const m = await t.issue({ scope: { merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, limits: { perTransactionKrw: 30_000, monthlyKrw: 90_000 }, stepUp: { overKrw: 30_000, firstTimeMerchant: true, activeHours: { from: "07:00", to: "23:00" } } });
-  assert.deepEqual((await t.agent("GET", `/agent/wallet?mandateId=${m.mandateId}`)).body, { walletKrw: 18_000 });
+  const aw = (await t.agent("GET", `/agent/wallet?mandateId=${m.mandateId}`)).body;
+  assert.deepEqual([aw.walletKrw, Object.keys(aw).sort()], [18_000, ["upcoming", "walletKrw"]]); // 연결계좌 잔액은 없다
   const r = await t.pay(m.mandateId, t.quote("topup-mock", { unitPriceKrw: 30_000, discountKrw: 2_100, totalKrw: 27_900 })); // 액면 30,000, 모의 할인 7%
   assert.equal(r.body.decision, "APPROVED");
   assert.deepEqual(await t.wallet(), { walletKrw: 48_000, accountKrw: 472_100 });

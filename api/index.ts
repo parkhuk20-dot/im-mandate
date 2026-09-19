@@ -127,7 +127,7 @@ function world(base: string, sid: string): World {
   const gatewaySpki = () => Promise.resolve(spkiOf(seededKey("gateway")));
   const merchants = new Map<string, (req: IncomingMessage, res: ServerResponse) => Promise<void>>(), entries: MerchantEntry[] = [];
   // 가맹점 상태(고지서 납부 여부)는 메모리에만 있어 인스턴스가 바뀌면 사라진다. 고지서 날짜는 방문자가 처음 온 시각 기준으로 고정하고,
-  // 납부 여부는 아래에서 게이트웨이의 승인 기록으로 되살린다. 그러지 않으면 낸 과태료가 다시 "미납"으로 보인다.
+  // 납부 여부·월 충전 누적은 아래에서 게이트웨이의 승인 기록으로 되살린다. 그러지 않으면 낸 과태료가 다시 "미납"으로 보인다.
   const dbPath = `${dir}/gateway.db`;
   let firstSeen: string | undefined;
   if (existsSync(dbPath)) { const d = new DatabaseSync(dbPath, { readOnly: true }); try { firstSeen = (d.prepare("SELECT MIN(created_at) AS t FROM device_keys").get() as { t: string | null } | undefined)?.t ?? undefined; } catch {} finally { d.close(); } }
@@ -138,7 +138,7 @@ function world(base: string, sid: string): World {
     entries.push(m.entry(`${base}/api/m/${sid}/${def.merchantId}`)); // 이 주소는 에이전트(서버 안)만 쓴다
   }
   const app = createApp({ dbPath, gatewayKeyPath, anchor: new FileAnchorAdapter(`${dir}/chain/anchors.json`), merchants: entries, agentTokens: { [`agent.${sid}`]: "im-mandate-agent" } });
-  for (const r of app.gateway.ledger.db.prepare("SELECT merchant_id, cart FROM payments WHERE status = 'APPROVED' AND json_extract(cart, '$.billRef') IS NOT NULL").all() as { merchant_id: string; cart: string }[])
+  for (const r of app.gateway.ledger.db.prepare("SELECT merchant_id, cart FROM payments WHERE status = 'APPROVED' ORDER BY created_at").all() as { merchant_id: string; cart: string }[])
     defs.find((d) => d.merchantId === r.merchant_id)?.onConfirmed?.(JSON.parse(r.cart) as CartMandate);
   const w = { app, merchants, dir, ver: 0 };
   worlds.set(sid, w);

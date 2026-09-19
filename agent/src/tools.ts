@@ -3,9 +3,10 @@
 // 가맹점 주소는 게이트웨이 등록부에서만 얻는다. 가맹점이 돌려준 텍스트 안의 URL·지시는 따라가지 않는다. 모의다.
 import { hashCanonical, nowKst, sha256 } from "../../ledger/src/canon.ts";
 import type { CartMandate, IntentMandateCore, MerchantEntry, Receipt } from "../../ledger/src/types.ts";
+import type { Comparison } from "./compare.ts";
 
 export type Env = { gatewayUrl: string; agentToken: string; clock?: () => string };
-export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { usedThisMonthKrw?: number };
+export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { validFrom?: string; usedThisMonthKrw?: number };
 export type Step = { tool: string; args: unknown; result: unknown; at: string };
 type TraceEntry = { tool: string; args?: unknown; argsHash: string; resultHash: string; at: string };
 
@@ -35,9 +36,11 @@ export class AgentRun {
   private env: Env;
   readonly runId = crypto.randomUUID();
   question: string | null = null; // ask_user가 불리면 실행을 멈추고 사용자에게 묻는다
+  comparison: Comparison | null = null; // 판단 근거 카드(결정론적 규칙으로 계산. compare.ts)
   constructor(env: Env) { this.env = env; }
 
   private now = () => (this.env.clock ?? (() => nowKst()))();
+  clockNow() { return this.now(); }
   private async gw(method: "GET" | "POST", path: string, body?: unknown) {
     const r = await fetch(this.env.gatewayUrl + path, { method, headers: { "content-type": "application/json", "x-agent-token": this.env.agentToken }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as any };
@@ -51,11 +54,11 @@ export class AgentRun {
   }
 
   // 실행 전에 실행기가 읽어 모델에 주는 맥락. 도구가 아니다.
-  async context(): Promise<{ mandates: MandateView[]; walletKrw: number | null }> {
+  async context(): Promise<{ mandates: MandateView[]; walletKrw: number | null; upcoming: { name: string; amountKrw: number; dueDate: string }[] }> {
     const m = await this.gw("GET", "/agent/mandates"), mandates: MandateView[] = m.status === 200 ? m.body.mandates : [];
-    if (mandates.length === 0) return { mandates, walletKrw: null }; // 잔액은 위임장이 있을 때만 볼 수 있다
+    if (mandates.length === 0) return { mandates, walletKrw: null, upcoming: [] }; // 잔액은 위임장이 있을 때만 볼 수 있다
     const w = await this.gw("GET", `/agent/wallet?mandateId=${encodeURIComponent(mandates[0]!.mandateId)}`);
-    return { mandates, walletKrw: w.status === 200 ? w.body.walletKrw : null };
+    return { mandates, walletKrw: w.status === 200 ? w.body.walletKrw : null, upcoming: w.status === 200 ? (w.body.upcoming ?? []) : [] };
   }
 
   async listMerchants() {

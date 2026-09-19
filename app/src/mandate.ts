@@ -13,7 +13,7 @@ export type Draft = { key: string; title: string; ask: string; target: { merchan
 export const TEMPLATES: Draft[] = [
   { key: "bill", title: "과태료·수수료 납부", ask: "이번 달 과태료 기한 안에 내줘", target: { merchantId: "gov-mock" }, action: "pay_bill", perTransactionKrw: 50000, monthlyKrw: 100000, stepUpOverKrw: 40000, validUntilDate: "2026-12-31" },
   { key: "order", title: "배달 주문", ask: "2만 원 안에서 점심 시켜줘", target: { category: "food_delivery" }, action: "order", perTransactionKrw: 20000, monthlyKrw: 100000, stepUpOverKrw: 15000, validUntilDate: "2026-12-31" },
-  { key: "topup", title: "모의 지역화폐 자동 충전", ask: "잔액 1만 원 밑으로 내려가면 3만 원 충전해줘", target: { merchantId: "topup-mock" }, action: "topup", perTransactionKrw: 30000, monthlyKrw: 90000, stepUpOverKrw: 30000, validUntilDate: "2026-12-31" },
+  { key: "topup", title: "지역화폐 충전", ask: "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", target: { merchantId: "topup-mock" }, action: "topup", perTransactionKrw: 50000, monthlyKrw: 150000, stepUpOverKrw: 50000, validUntilDate: "2026-12-31" },
 ];
 
 export const CATEGORY_NAME: Record<string, string> = { food_delivery: "배달 음식 업종", local_currency: "지역화폐 충전", public_admin: "행정 납부" };
@@ -44,3 +44,10 @@ export function toSentence(m: Pick<MandateCore, "scope" | "limits" | "validUntil
 }
 export const stepUpSentence = (m: Pick<MandateCore, "stepUp">) =>
   `${wonShort(m.stepUp.overKrw)}을 넘거나${m.stepUp.firstTimeMerchant ? ", 처음 보는 가게이거나," : ""} ${m.stepUp.activeHours.from}~${m.stepUp.activeHours.to} 밖이면 결제 전에 나에게 다시 묻기`;
+
+// 결제내역의 거절 사유는 코드 대신 쉬운 말로(코드는 결제 내역의 "세부내역 확인"에만 있다)
+export const DENY_KO: Record<string, string> = {
+  PER_TX_LIMIT: "1회 한도 초과", MONTHLY_LIMIT: "월 한도 초과", INSUFFICIENT_FUNDS: "잔액 부족", BILL_ALREADY_PAID: "이미 낸 고지서",
+  MANDATE_REVOKED: "거둔 위임", MANDATE_EXPIRED: "기간이 끝난 위임", MANDATE_NOT_YET_VALID: "아직 시작 전인 위임", MERCHANT_NOT_ALLOWED: "허락하지 않은 가게", ACTION_NOT_ALLOWED: "허락하지 않은 종류",
+  CART_SIGNATURE_INVALID: "가게가 확인한 금액과 다름", CART_EXPIRED: "견적 시간 지남", CHAIN_UNAVAILABLE: "위임 상태 확인 불가", STEP_UP_DECLINED: "내가 거절함", STEP_UP_EXPIRED: "확인 시간 지남",
+};

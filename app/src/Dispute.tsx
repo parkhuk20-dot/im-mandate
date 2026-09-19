@@ -1,8 +1,8 @@
-// 분쟁 판정 화면. 은행(게이트웨이)이 준 증거 묶음을 이 브라우저가 직접 다시 계산한다: 해시·서명·포함 증명, 그리고 체인의 루트(JSON-RPC).
+// 결제 내역(분쟁 판정) 화면. 결과·기본 내역만 보이고, 검증 상세는 "세부내역 확인"을 눌러야 보인다. 은행(게이트웨이)이 준 증거 묶음을 이 브라우저가 직접 다시 계산한다: 해시·서명·포함 증명, 그리고 체인의 루트(JSON-RPC).
 // 스타일은 IMbank_1365 디자인 시스템(badge·card·sheet)을 쓴다. 검증기는 ../../ledger/src/verify.ts 그대로다(node 스크립트와 같은 파일). 법적 책임이 아니라 "증거가 가리키는 것"만 보여 준다. 모의다.
 import { useCallback, useEffect, useState } from "react";
 import { api, type Payment } from "./api.ts";
-import { toSentence, won } from "./mandate.ts";
+import { DENY_KO, toSentence, won } from "./mandate.ts";
 import { evmReader, verifyEvidence, type ChainReader, type Evidence, type Verdict } from "../../ledger/src/verify.ts";
 
 // 로컬 시연: 체인 노드(/rpc)에서 Root를 읽는다. 배포본(VITE_CHAIN_MODE=file): 체인이 없어 서버가 내준 앵커 파일을 읽는다 — 그만큼 은행을 믿어야 한다.
@@ -25,35 +25,42 @@ export function Dispute({ payment, onClose }: { payment: Payment; onClose: () =>
   useEffect(() => { void load(); }, [load]);
   const anchorAndRetry = async () => { setMsg(null); try { await api.anchor(); } catch (e) { setMsg(`확정하지 못했어요 (${(e as Error).message})`); } await load(); };
 
+  const [detail, setDetail] = useState(false);
   const req = ev?.records.find((r) => r.kind === "PAYMENT_REQUEST"), stepUp = ev?.records.find((r) => r.kind === "STEP_UP" && r.decision === "APPROVED");
+  const items = (req?.cart.items as { name: string; qty: number }[] | undefined) ?? [];
+  const result = payment.decision === "APPROVED" ? "결제됨" : payment.decision === "DENIED" ? `결제 안 됨 · ${payment.reason ? DENY_KO[payment.reason] ?? "은행이 막음" : "은행이 막음"}` : "확인 대기";
+  const when = `${payment.createdAt.slice(0, 10).replace(/-/g, ".")} ${payment.createdAt.slice(11, 16)}`;
   return (
-    <div className="sheet-back" role="dialog" aria-modal aria-label="분쟁 판정">
+    <div className="sheet-back" role="dialog" aria-modal aria-label="결제 내역">
       <div className="sheet">
-        <h2>이 결제, 제대로 처리됐나요?</h2>
-        <p className="small muted" style={{ lineHeight: 1.6 }}>{payment.merchantName ?? payment.merchantId} · {won(payment.totalKrw)} · 은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 기록 요약값도 은행 서버가 내준 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}</p>
-        {res ? <div className={`verdict ${VERDICT_CLASS[res.verdict]}`}>{res.label}<small>{res.reason ? `사유: ${res.reason} · ` : ""}법적 책임 판단이 아니라 증거가 가리키는 것입니다</small></div> : <div className="verdict pending">검증하는 중…</div>}
-        {res?.verdict === "PENDING" && res.reason !== "사용자 확인 대기 중" && <div className="card cashback-card" style={{ marginBottom: 0 }}>
-          <p className="small muted" style={{ lineHeight: 1.6, marginBottom: 10 }}>은행이 나중에 이 기록을 몰래 고치지 못하도록, 기록을 모아 1분마다 블록체인에 "확정"해 둬요. 이 결제는 아직 확정 전이라 결과를 기다리는 중이에요. 기다리기 싫으면 지금 확정할 수 있어요.</p>
-          <button className="btn ghost sm" onClick={anchorAndRetry}>지금 확정하고 다시 확인하기</button></div>}
+        <h2>결제 내역</h2>
+        {res ? <div className={`verdict ${VERDICT_CLASS[res.verdict]}`}>{res.label}</div> : <div className="verdict pending">확인하는 중…</div>}
+        {res?.verdict === "PENDING" && res.reason !== "사용자 확인 대기 중" && <button className="btn ghost sm" onClick={anchorAndRetry}>기록 확정하고 다시 확인하기</button>}
         {msg && <div className="alert err" style={{ marginBottom: 0 }}><h3>{msg}</h3></div>}
 
-        {ev && req && <div className="evidence">
+        <div className="receipt">
+          <div className="kv"><span className="k">받는 곳</span><span className="v">{payment.merchantName ?? payment.merchantId}</span></div>
+          {items.length > 0 && <div className="kv"><span className="k">내용</span><span className="v">{items.map((i) => `${i.name}${i.qty > 1 ? ` × ${i.qty}` : ""}`).join(", ")}</span></div>}
+          <div className="kv"><span className="k">금액</span><span className="v amount">{won(payment.totalKrw)}</span></div>
+          <div className="kv"><span className="k">일시</span><span className="v">{when}</span></div>
+          <div className="kv"><span className="k">결과</span><span className="v">{result}</span></div>
+          {stepUp && <div className="kv"><span className="k">내 확인</span><span className="v">기기 키로 직접 승인함</span></div>}
+          {ev && <div className="kv"><span className="k">맡긴 범위</span><span className="v">{toSentence(ev.mandate, ev.merchantKey ? [{ merchantId: ev.merchantKey.merchantId, name: ev.merchantKey.name ?? ev.merchantKey.merchantId, category: ev.merchantKey.category ?? "", actions: ev.merchantKey.actions ?? [] }] : [])}</span></div>}
+        </div>
+
+        <button className="detail-toggle" aria-expanded={detail} onClick={() => setDetail((d) => !d)}>세부내역 확인 {detail ? "▴" : "▾"}</button>
+        {detail && ev && req && <div className="evidence">
+          <p className="small muted" style={{ lineHeight: 1.6, margin: 0 }}>은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 기록 요약값도 은행 서버가 내준 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}{res?.reason ? ` 사유 코드: ${res.reason}` : ""}</p>
           <div className="box"><h4>① 위임장 <span className="badge ok">사용자 기기 서명</span></h4>
-            <p>{toSentence(ev.mandate, ev.merchantKey ? [{ merchantId: ev.merchantKey.merchantId, name: ev.merchantKey.name ?? ev.merchantKey.merchantId, category: ev.merchantKey.category ?? "", actions: ev.merchantKey.actions ?? [] }] : [])}</p>
             <p className="mono">해시 {ev.mandate.hash.slice(0, 32)}… · 체인 상태 {res?.chainMandateStatus ?? "—"}</p></div>
-          <div className="box"><h4>② 장바구니 확약 <span className="badge ok">가맹점 서명</span></h4>
-            {(req.cart.items as { name: string; qty: number; unitPriceKrw: number }[]).map((i, k) => <div className="check" key={k}><span>{i.name} × {i.qty}</span><span className="amount">{won(i.unitPriceKrw * i.qty)}</span></div>)}
-            <div className="check"><b>합계</b><b className="amount">{won(req.cart.totalKrw)}</b></div></div>
-          <div className="box"><h4>③ 에이전트 도구 호출 <span className="badge neutral">에이전트 제출</span></h4>
-            {(req.trace as { tool: string; args?: Record<string, unknown> }[]).length === 0 ? <p className="muted">제출된 기록 없음</p> :
-              <ol className="steps" style={{ margin: 0 }}>{(req.trace as { tool: string; args?: Record<string, unknown> }[]).map((t, k) => <li key={k}><b>{t.tool}</b> <span className="mono">{t.args ? JSON.stringify(t.args) : "(해시만)"}</span></li>)}</ol>}</div>
-          <div className="box"><h4>④ 게이트웨이 검증 결과 <span className={`badge ${req.decision === "DENIED" ? "warn" : req.decision === "APPROVED" ? "ok" : "pending"}`}>{req.decision}</span></h4>
+          <div className="box"><h4>② 은행 검증 결과 <span className={`badge ${req.decision === "DENIED" ? "warn" : req.decision === "APPROVED" ? "ok" : "pending"}`}>{req.decision}</span></h4>
             {(req.checks as { step: number; ok: boolean; code?: string }[]).map((c) => <div className="check" key={c.step}><span>{STEP_NAME[c.step] ?? c.step}</span><span className={`badge ${c.ok ? "ok" : c.code === "STEP_UP_REQUIRED" ? "pending" : "warn"}`}>{c.ok ? "통과" : c.code}</span></div>)}
             {stepUp && <div className="check"><span>사용자 직접 승인(기기 서명)</span><span className="badge ok">있음</span></div>}</div>
-          <div className="box"><h4>⑤ 이 브라우저가 다시 계산한 것 <span className="badge neutral">포함 증명</span></h4>
+          <div className="box"><h4>③ 이 브라우저가 다시 계산한 것 <span className="badge neutral">포함 증명</span></h4>
             {res?.checks.map((c, k) => <div className="check" key={k}><span>{c.name}{c.detail ? <span className="muted"> — {c.detail}</span> : null}</span><span className={`badge ${c.ok === null ? "pending" : c.ok ? "ok" : "warn"}`}>{c.ok === null ? "보류" : c.ok ? "일치" : "불일치"}</span></div>)}</div>
         </div>}
         <button className="btn primary" onClick={onClose}>닫기</button>
+        <p className="small muted" style={{ textAlign: "center", margin: 0 }}>법적 책임 판단이 아니라 기록이 가리키는 결과예요.</p>
       </div>
     </div>
   );

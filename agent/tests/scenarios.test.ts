@@ -104,3 +104,38 @@ test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 �
     assert.match((await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock")).message, /찾지 못했어요|위임장이 없어요/); // 에이전트에게 더는 보이지 않는다
   } finally { await w.close(); }
 });
+
+test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 맞춘 충전 금액, 요청한 고지서. 같은 요청은 같은 선택", async () => {
+  const w = await world();
+  try {
+    await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    const quoted = (r: Awaited<ReturnType<typeof runAgent>>) => (r.steps.find((s) => s.tool === "get_quote")?.args as any)?.items?.[0]?.sku;
+    const plain = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock");
+    assert.equal(quoted(plain), "hs-bibim"); // 선호가 없으면 가격이 가장 크게 작용
+    assert.equal(plain.comparison?.rows.length, 7); // 비교한 개수 = 표에 보인 개수
+    assert.equal(plain.comparison?.rows[plain.comparison.pick!]?.label, "모의 한식당 비빔밥");
+    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock")), "jh-jjajang");
+    assert.equal(quoted(await runAgent(w.env, "빨리 먹을 수 있는 걸로 점심 시켜줘", "mock")), "jh-jjajang"); // 도착 20분
+    assert.equal(quoted(await runAgent(w.env, "칼국수 먹고 싶어", "mock")), "gs-kalguksu");
+    const sushi = await runAgent(w.env, "초밥 먹고 싶어", "mock");
+    assert.equal(quoted(sushi), undefined); assert.match(sushi.message, /일식 메뉴가 없어요/);
+    const again = await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock");
+    assert.deepEqual(again.comparison?.rows.map((r) => r.score), (await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock")).comparison?.rows.map((r) => r.score));
+
+    // 충전 판단: 잔액 18,000, 예정 결제 45,000 → 27,000 부족 → 3만 원 충전(27,900 결제)
+    await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
+    const t = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", "mock");
+    const pay = [...t.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
+    assert.deepEqual([pay?.decision, pay?.totalKrw], ["APPROVED", 27_900], t.message);
+    assert.match(t.message, /9월 18일 서명하신 지역화폐 충전 위임/);
+    assert.equal(t.comparison?.kind, "topup");
+    const t2 = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", "mock"); // 이제 48,000 ≥ 45,000
+    assert.equal(t2.steps.find((s) => s.tool === "request_payment"), undefined, t2.message);
+
+    // 고지서: 수수료만 요청하면 수수료
+    await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    const b = await runAgent(w.env, "증명서 수수료 내줘", "mock");
+    assert.equal((b.steps.find((s) => s.tool === "get_quote")?.args as any)?.billId, "bill-cert-1");
+    assert.equal(b.comparison?.kind, "bill");
+  } finally { await w.close(); }
+});

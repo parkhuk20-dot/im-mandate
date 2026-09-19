@@ -39,7 +39,9 @@ export type CartView = { items: { name: string; unitPriceKrw: number; qty: numbe
 export type StepUp = { challenge: Challenge; challengeHash: string; cart: CartView };
 export type Payment = { paymentId: string; mandateId: string; merchantId: string; merchantName: string | null; totalKrw: number; decision: "APPROVED" | "DENIED" | "STEP_UP_REQUIRED"; reason: string | null; createdAt: string };
 export type AgentStep = { tool: string; args: Record<string, unknown>; result: Record<string, unknown>; at: string };
-export type RunResult = { mode: string; model: string; message: string; question: string | null; steps: AgentStep[]; pendingPaymentId: string | null };
+export type { Comparison } from "../../agent/src/compare.ts";
+import type { Comparison } from "../../agent/src/compare.ts";
+export type RunResult = { mode: string; model: string; message: string; question: string | null; steps: AgentStep[]; pendingPaymentId: string | null; comparison?: Comparison | null };
 
 export const api = {
   registerDevice: (publicKeySpki: string) => call<{ deviceKeyId: string }>(GW, "POST", "/devices", { alg: "ES256", publicKeySpki }),

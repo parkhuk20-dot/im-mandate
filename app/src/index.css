@@ -369,3 +369,39 @@ button { color: inherit; }
 .evidence .box h4 { margin: 0 0 9px; font-size: 14px; font-weight: 800; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .check { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; font-size: 13px; }
 .check > span:first-child { min-width: 0; }
+
+/* ---------- 홈: AI에게 물어보기 카드 ---------- */
+.ai-card { border: 1.5px solid var(--brand-tint); }
+.ai-card-head { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.ai-card-head b { font-size: 17px; letter-spacing: -.02em; }
+.ai-dot { flex: none; width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--mark-grad); color: #fff; font-size: 17px; }
+.scenarios { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.scenario { background: var(--brand-tint2); border-radius: 18px; padding: 13px 14px; }
+.scenario-title { display: flex; gap: 8px; align-items: center; font-size: 15px; margin-bottom: 3px; }
+.scenario .bubble-actions { margin-top: 8px; }
+
+/* ---------- AI 판단 근거 카드 ---------- */
+.judge { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-top: 10px; font-size: 13px; color: var(--ink); }
+.judge-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.judge-head b { font-size: 14px; color: var(--deep); }
+.judge-head span { font-size: 12px; color: var(--muted); }
+.judge-criteria { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.judge-criteria span { background: var(--brand-tint); color: var(--deep); border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; }
+.judge-rows { display: flex; flex-direction: column; gap: 4px; }
+.judge-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 10px; background: var(--bg); }
+.judge-row small { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.judge-row.picked { background: var(--ok-bg); outline: 1.5px solid var(--brand); }
+.judge-row.picked b { color: var(--ok); }
+.judge-row.dim { opacity: .55; }
+.judge-score { flex: none; font-weight: 800; font-size: 13px; color: var(--deep); }
+.judge-reason { margin: 9px 0 0; font-weight: 700; line-height: 1.5; }
+.judge-meta { margin: 5px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.judge-basis { margin: 7px 0 0; padding-top: 7px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ok); line-height: 1.5; }
+.bubble.agent:has(.judge) { max-width: 100%; }
+
+/* ---------- 결제 내역 ---------- */
+.receipt { border: 1px solid var(--line); border-radius: 18px; padding: 6px 16px; }
+.receipt .kv { gap: 14px; border-bottom: 1px solid var(--line); padding: 10px 0; }
+.receipt .kv:last-child { border-bottom: 0; }
+.receipt .kv .v { max-width: 70%; line-height: 1.45; }
+.detail-toggle { align-self: flex-start; background: none; border: 0; padding: 2px 0; font-size: 12.5px; color: var(--muted); text-decoration: underline; cursor: pointer; }

@@ -8,7 +8,7 @@ export type Verdict = "OK" | "BLOCKED" | "MISMATCH" | "TAMPERED" | "SCOPE_VIOLAT
 // 거절이지만 범위 문제가 아닌 것(사용자 거절·잔액·중복 고지서)은 "범위 밖"이라고 부르지 않는다. 판정 분류(BLOCKED)는 그대로다.
 const NOT_SCOPE_LABEL: Record<string, string> = { STEP_UP_DECLINED: "사용자가 거절함", STEP_UP_EXPIRED: "확인 시간이 지나 실행 안 됨", INSUFFICIENT_FUNDS: "잔액이 모자라 결제 안 됨", BILL_ALREADY_PAID: "이미 낸 고지서라 결제 안 됨" };
 export const VERDICT_LABEL: Record<Verdict, string> = {
-  OK: "범위 안 정상 실행", BLOCKED: "범위 밖이라 차단됨", MISMATCH: "가맹점 확약과 불일치", TAMPERED: "기록 변조 감지",
+  OK: "정상 실행", BLOCKED: "범위 밖이라 차단됨", MISMATCH: "가맹점 확약과 불일치", TAMPERED: "기록 변조 감지",
   SCOPE_VIOLATION: "범위 밖 실행 의심", PENDING: "아직 확인 중",
 };
 export type CheckLine = { name: string; ok: boolean | null; detail?: string }; // null = 확인할 수 없음

@@ -32,6 +32,8 @@ CREATE INDEX IF NOT EXISTS payments_usage ON payments(mandate_id, status, month_
 type MandateRow = { mandate_id: string; principal_id: string; agent_id: string; body: string; hash: string; status: string; revoked_at: string | null };
 type PaymentRow = { payment_id: string; mandate_id: string; principal_id: string; agent_id: string; request_hash: string; merchant_id: string; total_krw: number; status: string; reason: string | null; cart: string; challenge: string | null; receipt: string | null; response: string; created_at: string };
 const STEP_UP_TTL_MS = 5 * 60_000;
+// 모의 예정 결제: 지역화폐 지갑에서 곧 나갈 정기·예약 결제(은행이 아는 정보). 충전 판단에 쓴다. 날짜는 조회 시각 기준, 금액은 지어낸 값이다.
+const UPCOMING_DEMO = [{ name: "모의 정기 도시락 구독", amountKrw: 24_000, inDays: 3 }, { name: "모의 헬스장 월회비", amountKrw: 21_000, inDays: 5 }];
 const cartHashOf = ({ hash: _h, merchantSignature: _s, ...core }: CartMandate) => hashCanonical(core); // 제출된 그대로의 해시(주장된 hash 필드가 아니라)
 
 export class Gateway {
@@ -136,7 +138,9 @@ export class Gateway {
   agentWallet(agentId: string, mandateId: string) {
     const row = this.mandateRow(mandateId);
     if (row.agent_id !== agentId || row.status !== "ACTIVE") fail(404, "MANDATE_NOT_FOUND");
-    return { walletKrw: this.balances(row.principal_id).wallet };
+    // 에이전트에게는 지갑 잔액과 지갑의 예정 결제만 보인다(연결계좌 잔액은 보이지 않는다).
+    const t = Date.parse(this.now());
+    return { walletKrw: this.balances(row.principal_id).wallet, upcoming: UPCOMING_DEMO.map((u) => ({ name: u.name, amountKrw: u.amountKrw, dueDate: nowKst(new Date(t + u.inDays * 86400e3)).slice(0, 10) })) };
   }
   agentPayment(agentId: string, paymentId: string) {
     const p = this.db.prepare("SELECT * FROM payments WHERE payment_id = ? AND agent_id = ?").get(paymentId, agentId) as PaymentRow | undefined;

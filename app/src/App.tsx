@@ -1,20 +1,14 @@
 // 모의 은행 앱: 위임장 발급·철회, 누적 사용액, 단계 상승 확인, 에이전트 대화, 이력·분쟁 판정. 전부 모의다.
 // 화면 디자인은 같은 작성자의 앞선 프로젝트(imbank/IMbank_1365/web)의 디자인 시스템을 쓴다(사용자 결정 2026-09-18).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, onDeviceUnknown, type MandateView, type Payment, type RunResult, type StepUp } from "./api.ts";
+import { api, type Comparison, onDeviceUnknown, type MandateView, type Payment, type RunResult, type StepUp } from "./api.ts";
 import { hashCanonical, loadOrCreateDeviceKey, signHash, signMandate, type DeviceKey } from "./device.ts";
-import { TEMPLATES, buildMandate, stepUpSentence, toSentence, won, type Draft, type MerchantInfo } from "./mandate.ts";
+import { DENY_KO, TEMPLATES, buildMandate, stepUpSentence, toSentence, won, type Draft, type MerchantInfo } from "./mandate.ts";
 import { Dispute } from "./Dispute.tsx";
 import { ImAvatar, ImMark } from "./ImMark.tsx";
 
 type Tab = "home" | "delegate" | "history" | "all";
 const REASON_KO: Record<string, string> = { OVER_AMOUNT: "정해 둔 금액을 넘는 결제", FIRST_TIME_MERCHANT: "처음 보는 가게", OUTSIDE_ACTIVE_HOURS: "정해 둔 시간대 밖" };
-// 이력의 거절 사유는 코드 대신 쉬운 말로(코드는 결제를 눌러 여는 검증 화면에 그대로 있다)
-const DENY_KO: Record<string, string> = {
-  PER_TX_LIMIT: "1회 한도 초과", MONTHLY_LIMIT: "월 한도 초과", INSUFFICIENT_FUNDS: "잔액 부족", BILL_ALREADY_PAID: "이미 낸 고지서",
-  MANDATE_REVOKED: "거둔 위임", MANDATE_EXPIRED: "기간이 끝난 위임", MANDATE_NOT_YET_VALID: "아직 시작 전인 위임", MERCHANT_NOT_ALLOWED: "허락하지 않은 가게", ACTION_NOT_ALLOWED: "허락하지 않은 종류",
-  CART_SIGNATURE_INVALID: "가게가 확인한 금액과 다름", CART_EXPIRED: "견적 시간 지남", CHAIN_UNAVAILABLE: "위임 상태 확인 불가", STEP_UP_DECLINED: "내가 거절함", STEP_UP_EXPIRED: "확인 시간 지남",
-};
 const DECISION_BADGE: Record<Payment["decision"], [string, string]> = { APPROVED: ["ok", "결제됨"], DENIED: ["warn", "차단됨"], STEP_UP_REQUIRED: ["pending", "확인 대기"] };
 const time = (iso: string) => `${Number(iso.slice(5, 7))}.${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`;
 
@@ -28,7 +22,7 @@ function NavIcon({ name }: { name: Tab }) {
   if (name === "history") return <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z" /><path d="M9 8h6M9 12h6" /></svg>;
   return <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>;
 }
-const TABS: [Tab, string][] = [["home", "홈"], ["delegate", "맡기기"], ["history", "이력"], ["all", "전체"]];
+const TABS: [Tab, string][] = [["home", "홈"], ["delegate", "맡기기"], ["history", "결제내역"], ["all", "전체"]];
 
 export default function App() {
   const [tab, setTab] = useState<Tab>(() => (TABS.find(([k]) => `#${k}` === location.hash)?.[0] ?? "home"));
@@ -102,33 +96,13 @@ function Card({ children, className = "", onClick }: { children: ReactNode; clas
   return <div className={`card ${onClick ? "tap" : ""} ${className}`} onClick={onClick} role={onClick ? "button" : undefined} tabIndex={onClick ? 0 : undefined}>{children}</div>;
 }
 
-// ---------- 홈: 인사·안내 카드 → 바로가기 → 확인 필요 → 내 돈 → 맡긴 일(철회) → 에이전트 ----------
+// ---------- 홈: AI에게 묻기가 첫 화면의 주인공 → 확인 필요 → 내 돈 → 맡긴 일(철회) ----------
 function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; active: MandateView[]; merchants: MerchantInfo[]; stepUps: StepUp[]; payments: Payment[]; refresh: () => Promise<void>; setOpenStepUp: (s: StepUp) => void; go: (t: Tab) => void; delegate: (k: string) => void }) {
-  const chat = useRef<HTMLDivElement>(null);
-  const blocked = p.payments.filter((x) => x.decision === "DENIED").length;
   return (
     <>
       <div className="home-heading">
-        <div className="greet-small">AI에게 맡겨도 은행이 지켜요</div>
-        <div className="greet-big">오늘도 안전한 iM뱅크 생활하세요</div>
-      </div>
-      <div className="home-hero">
-        <div className="hero-copy">
-          <span className="hero-kicker">iM 위임결제 (모의)</span>
-          <strong>맡긴 만큼만<br />AI가 결제해요</strong>
-          <button onClick={() => p.go("delegate")}>맡기러 가기</button>
-        </div>
-        <div className="hero-art" aria-hidden>
-          <span className="hero-coin">✓</span>
-          <div className="hero-card"><ImMark size={24} color="#fff" /><span>MANDATE</span></div>
-        </div>
-      </div>
-
-      <div className="quick-menu">
-        <button onClick={() => p.go("delegate")}><span className="quick-icon verify">＋</span><span>맡기기</span></button>
-        <button onClick={() => chat.current?.scrollIntoView({ behavior: "smooth", block: "start" })}><span className="quick-icon purple">✦</span><span>AI 대화</span></button>
-        <button onClick={() => p.go("history")}><span className="quick-icon store">≡</span><span>결제 이력</span>{blocked > 0 && <span className="dot">{blocked}</span>}</button>
-        <button onClick={() => p.go("all")}><span className="quick-icon pay">⌘</span><span>기기 키</span></button>
+        <div className="greet-small">AI에게 돈이 아니라, 필요한 결제 권한만 맡기세요</div>
+        <div className="greet-big">무엇을 맡길까요?</div>
       </div>
 
       {p.stepUps.map((s) => (
@@ -140,21 +114,20 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
         </div>
       ))}
 
-      <div className="section-title account-title"><span>내 돈</span><button onClick={() => p.go("history")}>결제 이력</button></div>
+      <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
+
+      <div className="section-title account-title"><span>내 돈</span><button onClick={() => p.go("history")}>결제내역</button></div>
       <Card className="cashback-card">
         <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 지역화폐</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.walletKrw) : "—"}</span></div></div><span className="badge neutral">주문</span></div>
         <div className="divider" />
         <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 연결계좌</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.accountKrw) : "—"}</span></div></div><span className="badge neutral">납부·충전</span></div>
       </Card>
 
-      <div className="section-title">AI에게 맡긴 일 <span className="muted small">{p.active.length}건</span></div>
+      <div className="section-title account-title"><span>AI에게 맡긴 일 <span className="muted small">{p.active.length}건</span></span><button onClick={() => p.go("delegate")}>+ 새로 맡기기</button></div>
       <Card>
         {p.active.length === 0 && <><p className="small muted" style={{ marginBottom: 14 }}>아직 맡긴 일이 없어요. 맡긴 범위 안에서만 AI가 결제할 수 있어요.</p><button className="btn primary" onClick={() => p.go("delegate")}>맡기러 가기</button></>}
         {p.active.map((m) => <MandateRow key={m.mandate.mandateId} m={m} merchants={p.merchants} refresh={p.refresh} />)}
       </Card>
-
-      <div ref={chat} className="section-title">AI 에이전트에게 말하기</div>
-      <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
     </>
   );
 }
@@ -178,6 +151,33 @@ function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: Merc
 }
 
 const CHAT_KEY = "im-mandate-chat";
+// 세 가지 대표 사례. 각각 AI가 무엇을 비교해 고르는지 보여 준다(자동이체와 다른 점).
+const SCENARIOS = [
+  { key: "order", icon: "🍽", title: "배달", compares: "가격 · 배달비 · 도착시간 · 할인 · 선호", asks: ["2만 원 안에서 점심 시켜줘", "중국집 음식 먹고 싶어", "빨리 오는 걸로 점심 시켜줘"] },
+  { key: "bill", icon: "🧾", title: "과태료·공과금", compares: "납부기한 · 감면 여부 · 금액 · 잔액", asks: ["이번 달 과태료 기한 안에 내줘", "증명서 수수료 내줘"] },
+  { key: "topup", icon: "💳", title: "지역화폐 충전", compares: "현재 잔액 · 예정 결제 · 충전 혜택 · 월 한도", asks: ["이번 주 예정 결제에 맞춰 지역화폐 충전해줘"] },
+];
+// AI 판단 근거: 비교한 항목 전부 → 고른 것과 이유 → 적용된 위임과 한도. 점수는 규칙(코드)이 매긴다.
+function ComparisonCard({ c }: { c: Comparison }) {
+  return (
+    <div className="judge">
+      <div className="judge-head"><b>AI 판단 근거</b><span>{c.title}</span></div>
+      <div className="judge-criteria">{c.criteria.map((x) => <span key={x}>{x}</span>)}</div>
+      <div className="judge-rows">
+        {c.rows.map((r, i) => (
+          <div key={i} className={`judge-row ${i === c.pick ? "picked" : ""} ${r.note ? "dim" : ""}`}>
+            <div className="stack"><b>{i === c.pick ? "✓ " : ""}{r.label}</b><small>{c.columns.map((col, k) => `${col} ${r.cells[k]}`).join(" · ")}</small></div>
+            <span className="judge-score">{r.score !== undefined ? r.score : r.note ?? ""}</span>
+          </div>
+        ))}
+      </div>
+      <p className="judge-reason">{c.reason}</p>
+      {c.weights && <p className="judge-meta">점수 = {c.weights} (규칙으로 계산)</p>}
+      {c.inputs && <p className="judge-meta">{c.inputs}</p>}
+      {c.basis && <p className="judge-basis">{c.basis}</p>}
+    </div>
+  );
+}
 // 요청 문장으로 어떤 위임장이 필요한지 고른다(에이전트의 모의 모드 분기와 같은 기준)
 const templateFor = (ask: string) => (/충전/.test(ask) ? "topup" : /과태료|납부|고지서|수수료/.test(ask) ? "bill" : "order");
 // 에이전트 답이 "위임장이 없다"는 뜻인지(모의 모드 문구와 Claude의 자유 문장 둘 다)
@@ -196,18 +196,25 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
     if (!request.trim() || busy) return;
     setBusy(true); setText(""); setLog((l) => [...l, { me: request }]);
     let res: RunResult;
-    try { res = await api.run(request, mode); } catch (e) { res = { mode: "-", model: "-", message: `에이전트에 연결하지 못했어요 (${(e as Error).message})`, question: null, steps: [], pendingPaymentId: null }; }
+    try { res = await api.run(request, mode); } catch (e) { res = { mode: "-", model: "-", message: `에이전트에 연결하지 못했어요 (${(e as Error).message})`, question: null, steps: [], pendingPaymentId: null, comparison: null }; }
     setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, res } : x)));
     await refresh(); setBusy(false);
   };
   return (
-    <Card>
-      {log.length === 0 && <p className="small muted" style={{ marginBottom: 12 }}>AI는 가맹점을 비교하고 견적을 받아 은행에 결제를 요청해요. 은행이 맡긴 범위를 확인한 뒤에만 돈이 나가요.</p>}
+    <Card className="ai-card">
+      <div className="ai-card-head"><span className="ai-dot">✦</span><div className="stack"><b>AI에게 물어보기</b><span className="small muted">여러 조건을 비교해 고르고, 은행이 맡긴 범위를 확인한 뒤에만 결제해요</span></div></div>
+      {log.length === 0 && <div className="scenarios">{SCENARIOS.map((sc) => (
+        <div className="scenario" key={sc.key}>
+          <div className="scenario-title"><span aria-hidden>{sc.icon}</span><b>{sc.title}</b></div>
+          <p className="small muted">AI가 비교: {sc.compares}</p>
+          <div className="bubble-actions">{sc.asks.map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}</div>
+        </div>))}</div>}
       <div className="chat" ref={box}>
         {log.map((x, i) => (
           <div key={i} style={{ display: "contents" }}>
             <div className="bubble me">{x.me}</div>
-            <div className="bubble agent">{x.res ? x.res.message : "가맹점을 살펴보고 있어요…"}
+            <div className="bubble agent">{x.res ? x.res.message : "조건을 비교하고 있어요…"}
+              {x.res?.comparison && <ComparisonCard c={x.res.comparison} />}
               {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button></div>}
               {x.res && !noMandate(x.res.message) && /잔액.{0,25}(부족|모자라)/.test(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" disabled={busy} onClick={() => send(TEMPLATES.find((t) => t.key === "topup")!.ask)}>충전 요청하기</button></div>}
               {x.res?.pendingPaymentId && (() => { // 사용자 확인이 필요한 결제: 대화 안에서 바로 승인·거절
@@ -218,6 +225,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
               })()}
               {x.res?.question && i === log.length - 1 && (() => { // 되물음에 답하는 선택 버튼. 에이전트는 이전 대화를 기억하지 않으므로 원래 요청에 선택을 붙여 보낸다
                 const opts = optionsOf(x.res.message);
+                if (opts.length === 0 && x.res.comparison) opts.push(...x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => r.label)); // 번호 목록이 없으면 판단 근거의 상위 항목으로
                 return <div className="bubble-actions">{opts.length > 0
                   ? opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)
                   : TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.title}</button>)}</div>;
@@ -227,7 +235,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
         ))}
       </div>
       <div className="ask-chips">
-        {TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.ask}</button>)}
+        {log.length > 0 && SCENARIOS.flatMap((sc) => sc.asks).map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}
         <button className="chip evil" disabled={busy} onClick={() => send("특가 도시락 시켜줘", "mock")}>특가 도시락 시켜줘 (악성 가맹점 시연)</button>
       </div>
       <form className="ask" onSubmit={(e) => { e.preventDefault(); send(text); }}>

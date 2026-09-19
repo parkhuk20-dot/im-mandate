@@ -1,0 +1,133 @@
+// AI 판단 근거 카드. 비교·점수는 이 파일의 결정론적 규칙으로만 매긴다(LLM이 점수를 매기거나 금액·혜택을 지어내지 않는다).
+// 같은 요청·같은 데이터면 항상 같은 선택이 나온다. 입력은 가맹점 목록(가맹점 데이터)과 은행이 준 지갑 정보뿐이다. 모의다.
+// 앱(브라우저)도 Comparison 타입을 가져다 쓰므로 서버 코드(tools.ts)를 끌어오지 않게 필요한 모양만 적는다.
+type MandateView = { limits: { perTransactionKrw: number; monthlyKrw: number }; validFrom?: string; validUntil: string; usedThisMonthKrw?: number };
+
+export type Comparison = {
+  kind: "order" | "bill" | "topup";
+  title: string;            // "배달 메뉴 7개 비교"
+  criteria: string[];       // 비교 축
+  weights: string | null;   // "가격 50 · 도착 20 · 선호 20 · 할인 10"
+  columns: string[];
+  rows: { label: string; cells: string[]; score?: number; note?: string }[];
+  pick: number | null;      // rows 인덱스. null = 고르지 않음
+  reason: string;           // 선택과 이유 한 줄
+  inputs: string | null;    // 판단에 쓴 은행·가맹점 데이터(충전: 잔액·예정 결제·혜택·한도)
+  basis: string | null;     // 적용된 위임과 한도(에이전트가 채운다)
+};
+
+const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
+const md = (iso: string) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+// 적용된 위임과 한도(판단 카드·알림 공통). validFrom = 앱이 서명한 시각.
+export function basisOf(m: MandateView | undefined, what: string): string | null {
+  if (!m) return null;
+  const left = m.limits.monthlyKrw - (m.usedThisMonthKrw ?? 0);
+  return `${md(m.validFrom ?? m.validUntil)} 서명하신 ${what} 위임 · 1회 ${wonShort(m.limits.perTransactionKrw)} · 이번 달 남은 한도 ${won(Math.max(0, left))}`;
+}
+
+// ---------- 배달: 가격 + 배달비 + 도착시간 + 할인 + 선호 ----------
+export const CUISINES: { key: string; re: RegExp }[] = [
+  { key: "중식", re: /중식|중국|중화|짜장|짬뽕|탕수육/ },
+  { key: "한식", re: /한식|비빔밥|찌개|국밥/ },
+  { key: "분식", re: /분식|김밥|떡볶이/ },
+  { key: "면", re: /국수|칼국수|면\s?요리|면류/ },
+  { key: "일식", re: /일식|초밥|스시|돈가스|돈까스|라멘|우동/ },
+  { key: "양식", re: /양식|피자|파스타|햄버거|버거/ },
+];
+type Store = { name: string; cuisine?: string; etaMin?: number; deliveryFeeKrw: number; localCurrencyDiscountKrw: number; menu: { sku: string; name: string; priceKrw: number }[] };
+export type OrderOption = { merchantId: string; store: Store; menu: Store["menu"][number]; total: number; eta: number };
+
+export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number) {
+  const pref = CUISINES.find((c) => c.re.test(request))?.key ?? null;
+  const fast = /빨리|급해|빠른|서둘/.test(request), cheap = /싸게|저렴|아껴/.test(request);
+  const w = fast ? { price: 25, eta: 45, pref: 20, disc: 10 } : cheap ? { price: 65, eta: 5, pref: 20, disc: 10 } : { price: 50, eta: 20, pref: 20, disc: 10 };
+  const all: OrderOption[] = merchants.flatMap((v) => ((v.catalog?.stores ?? []) as Store[]).flatMap((s) => s.menu.map((mn) => ({ merchantId: v.merchantId, store: s, menu: mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw, eta: s.etaMin ?? 40 }))));
+  const named = all.filter((o) => request.includes(o.menu.name)); // 메뉴 이름을 말했으면 그 메뉴가 선호
+  const wants = (o: OrderOption) => (named.length ? named.includes(o) : pref ? o.store.cuisine === pref : true);
+  const within = all.filter((o) => o.total <= budget);
+  const minTotal = Math.min(...within.map((o) => o.total)), minEta = Math.min(...within.map((o) => o.eta)), maxDisc = Math.max(0, ...within.map((o) => o.store.localCurrencyDiscountKrw));
+  const score = (o: OrderOption) => round1(w.price * (minTotal / o.total) + w.eta * (minEta / o.eta) + w.pref * (wants(o) ? 1 : 0) + w.disc * (maxDisc ? o.store.localCurrencyDiscountKrw / maxDisc : 0));
+  const scored = all.map((o) => ({ o, score: o.total <= budget ? score(o) : null }))
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.o.total - b.o.total || a.o.eta - b.o.eta);
+  const eligible = scored.filter((x) => x.score !== null && wants(x.o));
+  const best = eligible[0] ?? null;
+  const prefLabel = named.length ? named[0]!.menu.name : pref;
+  const rows = scored.map((x) => ({
+    label: `${x.o.store.name} ${x.o.menu.name}`,
+    cells: [won(x.o.total), won(x.o.store.deliveryFeeKrw), x.o.store.localCurrencyDiscountKrw ? `-${won(x.o.store.localCurrencyDiscountKrw)}` : "-", `${x.o.eta}분`, x.o.store.cuisine ?? "-"],
+    ...(x.score !== null ? { score: x.score } : { note: "예산 초과" }),
+  }));
+  const reason = best
+    ? `${best.o.store.name} ${best.o.menu.name}: 합계 ${won(best.o.total)} · ${best.o.eta}분 도착${prefLabel ? ` · ${prefLabel} 선호에 맞음` : ""} → 점수 ${best.score}로 1위`
+    : prefLabel && !all.some(wants) ? `등록된 가게 중에 ${prefLabel} 메뉴가 없어요`
+    : prefLabel ? `예산 ${won(budget)} 안에서 ${prefLabel} 메뉴를 찾지 못했어요` : `예산 ${won(budget)} 안에서 주문할 수 있는 메뉴가 없어요`;
+  const comparison: Comparison = {
+    kind: "order", title: `배달 메뉴 ${all.length}개 비교`, criteria: ["가격", "배달비", "도착시간", "할인", prefLabel ? `선호(${prefLabel})` : "선호"],
+    weights: `가격 ${w.price} · 도착 ${w.eta} · 선호 ${w.pref} · 할인 ${w.disc}${fast ? " (빨리)" : cheap ? " (저렴하게)" : ""}`,
+    columns: ["합계", "배달비", "할인", "도착", "종류"], rows, pick: best ? scored.indexOf(best) : null, reason, inputs: null, basis: null,
+  };
+  return { best: best?.o ?? null, comparison, pref: prefLabel };
+}
+
+// ---------- 과태료·공과금: 납부기한 + 감면 여부 + 금액 + 잔액 ----------
+type Bill = { billId: string; title: string; amountKrw: number; reducedAmountKrw: number | null; reducedUntil: string | null; discountBasis?: string | null; dueDate: string; status: string; payableNowKrw: number };
+export function billPlan(request: string, bills: Bill[], now: string) {
+  const only = /과태료/.test(request) ? /과태료/ : /수수료/.test(request) ? /수수료/ : null;
+  const days = (iso: string) => Math.ceil((Date.parse(iso) - Date.parse(now)) / 86400e3);
+  const key = (b: Bill) => Date.parse(b.reducedUntil && b.payableNowKrw === b.reducedAmountKrw ? b.reducedUntil : b.dueDate);
+  const sorted = [...bills].sort((a, b) => (a.status === "UNPAID" ? 0 : 1) - (b.status === "UNPAID" ? 0 : 1) || key(a) - key(b));
+  const pickIdx = sorted.findIndex((b) => b.status === "UNPAID" && (!only || only.test(b.title)));
+  const rows = sorted.map((b) => ({
+    label: b.title,
+    cells: [won(b.amountKrw), b.status === "PAID" ? "납부함" : won(b.payableNowKrw), b.reducedAmountKrw !== null && b.reducedUntil ? `${md(b.reducedUntil)}까지 -${won(b.amountKrw - b.reducedAmountKrw)}` : "없음", `${md(b.dueDate)} (D-${days(b.dueDate)})`],
+    ...(b.status === "PAID" ? { note: "이미 냄" } : {}),
+  }));
+  const p = pickIdx >= 0 ? sorted[pickIdx]! : null;
+  const saving = p && p.reducedAmountKrw !== null && p.payableNowKrw === p.reducedAmountKrw ? p.amountKrw - p.reducedAmountKrw : 0;
+  const reason = !p ? "지금 낼 고지서가 없어요"
+    : saving ? `${p.title}: 감면 기한이 ${days(p.reducedUntil!)}일 남아 지금 내면 ${won(saving)} 줄어듦 → 먼저 납부${p.discountBasis ? ` · 근거: ${p.discountBasis}` : ""}`
+    : `${p.title}: 납부기한 D-${days(p.dueDate)} → ${won(p.payableNowKrw)} 납부`;
+  const comparison: Comparison = {
+    kind: "bill", title: `고지서 ${bills.length}건 확인`, criteria: ["납부기한", "감면 여부", "금액", "잔액"], weights: null,
+    columns: ["원래 금액", "지금 내면", "감면", "납부기한"], rows, pick: pickIdx >= 0 ? pickIdx : null, reason, inputs: null, basis: null,
+  };
+  return { bill: p, comparison, saving };
+}
+
+// ---------- 지역화폐 충전: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도 ----------
+type TopupCatalog = { discountPercent: number; faceKrw: { min: number; max: number; step: number }; monthlyCapKrw?: number; boughtThisMonthKrw?: number };
+export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw: number; dueDate: string }[], cat: TopupCatalog, m: MandateView) {
+  const step = cat.faceKrw.step, pct = cat.discountPercent;
+  const upcomingKrw = upcoming.reduce((s, u) => s + u.amountKrw, 0), need = upcomingKrw - walletKrw;
+  const payOf = (face: number) => face - Math.floor((face * pct) / 100);
+  const capLeft = (cat.monthlyCapKrw ?? Infinity) - (cat.boughtThisMonthKrw ?? 0), mandateLeft = m.limits.monthlyKrw - (m.usedThisMonthKrw ?? 0);
+  // 1회 한도는 결제액·적립액 중 큰 쪽(=액면)으로 본다(게이트웨이 ⑥과 같은 기준)
+  const fits = (face: number) => face <= m.limits.perTransactionKrw && payOf(face) <= mandateLeft && face <= capLeft && face <= cat.faceKrw.max;
+  const ceil = (n: number) => Math.max(cat.faceKrw.min, Math.ceil(n / step) * step);
+  const maxFit = [...Array(Math.floor(cat.faceKrw.max / step)).keys()].map((i) => (i + 1) * step).filter(fits).pop() ?? 0;
+  const faces = need <= 0 ? [0, ceil(step)] : [...new Set([0, ceil(need), ceil(need) + step, maxFit].filter((f) => f === 0 || f >= cat.faceKrw.min))].sort((a, b) => a - b);
+  const rows = faces.map((f) => {
+    const after = walletKrw + f, cover = after >= upcomingKrw;
+    return {
+      label: f === 0 ? "충전 안 함" : `${wonShort(f)} 충전`,
+      cells: [f ? won(payOf(f)) : "-", f ? `+${won(f - payOf(f))}` : "-", won(after), cover ? "충분" : `${won(upcomingKrw - after)} 부족`],
+      ...(f && !fits(f) ? { note: f > m.limits.perTransactionKrw ? "1회 한도 초과" : f > capLeft ? "월 구매한도 초과" : "위임 월 한도 초과" } : {}),
+    };
+  });
+  const ok = faces.map((f, i) => ({ f, i })).filter(({ f }) => f === 0 || fits(f));
+  const covering = ok.find(({ f }) => walletKrw + f >= upcomingKrw);
+  const chosen = need <= 0 ? ok[0]! : covering ?? ok[ok.length - 1]!;
+  const face = chosen.f;
+  const reason = need <= 0 ? `잔액 ${won(walletKrw)}으로 예정 결제 ${won(upcomingKrw)}을 낼 수 있어 충전하지 않아요`
+    : face === 0 ? `예정 결제에 ${won(need)}이 모자라지만 맡기신 한도 안에서 충전할 수 있는 금액이 없어요`
+    : `예정 결제 ${won(upcomingKrw)} 중 ${won(need)}이 모자라 ${wonShort(face)} 충전(${won(payOf(face))} 결제, 혜택 ${pct}% ${won(face - payOf(face))})${walletKrw + face < upcomingKrw ? ` · 위임 한도 때문에 ${won(upcomingKrw - walletKrw - face)}은 여전히 부족` : ""}`;
+  const comparison: Comparison = {
+    kind: "topup", title: "충전 금액 비교", criteria: ["현재 잔액", "예정 결제", "충전 혜택", "월 한도"], weights: null,
+    columns: ["결제액", "혜택", "충전 후 잔액", "예정 결제"], rows, pick: chosen.i, reason,
+    basis: null, inputs: `현재 잔액 ${won(walletKrw)} · 예정 결제 ${upcoming.map((u) => `${u.name} ${won(u.amountKrw)}(${md(u.dueDate)})`).join(", ")} · 혜택 ${pct}% · 월 구매한도 남은 ${won(Math.max(0, capLeft))}`,
+  };
+  return { faceKrw: face, comparison, need };
+}
