@@ -115,7 +115,14 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const wantAll = /모두 납부/.test(last);
     if (wantAll && cands.length === 2) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); } // 목록에서 보여 준 대로 2건일 때만
     // 바로 내는 것은 "내줘·납부해줘·결제해줘·처리해줘"로 끝나는 명령뿐이다. 확인·조회·알려·내역·얼마·정리가 들어가면 조회로 보고 묻는다(안전 검토 6차 재검토)
-    const payVerb = /(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/.test(base!.trim()) && !/확인|조회|알려|내역|얼마|정리|있어|있나|있는지/.test(base!);
+    // 즉시 납부는 허용 목록으로만(안전 검토 6차 3회): 고지서 이름·허용 수식어·납부 명령을 지우고 남는 말이 없을 때만.
+    // 다른 말(시점·조건·조회 등)이 하나라도 남으면 묻는다. 위의 부정·시점 검사는 이중 방어로 둔다.
+    const leftover = base!.trim()
+      .replace(/(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/, "")
+      .replace(/주정차|주차|위반|과태료|증명서|발급|수수료|고지서|공과금|밀린|요금/g, "")
+      .replace(/지금|바로|빨리|얼른|좀|이번\s*달|이번\s*주|(?:감면|감경|납부)?\s*기한\s*(?:안에|내에|전에)|\d+\s*일\s*까지|전에|먼저|가장\s*급한|급한|것|거/g, "")
+      .replace(/[\s,.!~은는이가을를도의에]/g, "");
+    const payVerb = /(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/.test(base!.trim()) && leftover === "";
     const chosenBill = last ? cands.find((b) => last.includes(b.title)) : undefined;
     if (chosenBill) return await payBill(chosenBill);
     if (cands.length === 1 && (!payVerb || wantAll)) {

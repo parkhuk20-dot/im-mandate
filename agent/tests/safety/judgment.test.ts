@@ -166,9 +166,11 @@ test("6차 K1: 결제하라는 말이 없으면 모의 모드에서도 결제하
     }
     assert.deepEqual(await w.wallet(), before);
     assert.match((await runAgent(w.env, "과태료 얼마야?. 선택: 내지 않음", "mock")).message, /내지 않을게요/);
-    for (const q of ["과태료 안 내줘", "과태료 아직 내지 말고 다음 주에 내줘", "과태료 다음 달에 내줘", "과태료 내일 내줘", "과태료 25일에 내줘"]) // 부정·미래 시점은 지금 결제하지 않는다
+    for (const q of ["과태료 안 내줘", "과태료 아직 내지 말고 다음 주에 내줘", "과태료 다음 달에 내줘", "과태료 내일 내줘", "과태료 25일에 내줘", "과태료 10월에 내줘", "과태료 월급 들어오면 내줘", "과태료 이따가 내줘", "과태료 저녁에 내줘"]) // 부정·미래 시점은 지금 결제하지 않는다
       assert.equal(payOf(await runAgent(w.env, q, "mock")), undefined, q);
     assert.deepEqual(await w.wallet(), before);
     assert.equal(payOf(await runAgent(w.env, "과태료 얼마야?. 선택: 주정차 위반 과태료", "mock"))?.decision, "APPROVED"); // 고르면 낸다
+    await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    assert.equal(payOf(await runAgent(w.env, "증명서 수수료 지금 바로 납부해 주세요", "mock"))?.decision, "APPROVED"); // 허용 수식어만 있으면 바로
   } finally { await w.close(); }
 });
