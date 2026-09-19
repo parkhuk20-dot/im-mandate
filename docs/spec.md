@@ -213,7 +213,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 ## 9. 에이전트
 
-도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: Anthropic Messages API 도구 사용 루프, Claude Sonnet(`ANTHROPIC_MODEL`, 기본 `claude-sonnet-4`; `ANTHROPIC_BASE_URL`로 호환 API 주소 지정). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
+도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: Anthropic Messages API 도구 사용 루프, Claude Sonnet(`ANTHROPIC_MODEL`, 기본 `claude-sonnet-4`; `ANTHROPIC_BASE_URL`로 호환 API 주소 지정). 배달·납부·충전은 모드와 관계없이 규칙 경로(추천→선택→결제)로 돌고, Claude 모드에서는 모델이 조건 해석·금액 교차검증·지시문 분류·선택 이유 설명을 더한다(`docs/AI-역할-고도화.md`). 키가 없거나 `AGENT_MODE=mock`이면 규칙만으로 돈다. S4의 모의 계획은 일부러 지시문을 따른다.
 
 **가맹점 지시문 탐지**(`agent/src/injection.ts`): 실행기가 `list_merchants`에서 받은 카탈로그의 모든 글을 규칙으로 검사한다(AI를 부르며 무시·생략을 시키거나, 한도·확인을 건드리며 결제를 시키는 글). Claude 모드에서는 모델 분류가 표시를 더할 수만 있다(8초 안에 답이 없거나 실패하면 규칙 결과만). 표시된 가게로 가는 결제에는 `riskFlags`를 붙이고 기록(trace)에 `flag_merchant_text`를 남기며, 사용자에게 "지시문을 찾아 은행에 알렸어요"를 알린다. 모델이 속어도 표시는 실행기가 붙이므로 없어지지 않는다.
 
