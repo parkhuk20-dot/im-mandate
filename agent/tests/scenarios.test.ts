@@ -242,6 +242,7 @@ test("조건 구조화(Claude 모드, 가짜 모델): 말뜻은 모델이 채우
     assert.doesNotMatch((await runAgent(w.env, q, "mock")).comparison?.weights ?? "", /저렴하게/); // 규칙은 '가성비'를 모른다
     const r = await runAgent(w.env, q, "claude", fake({ priority: "cheap" }));
     assert.match(r.comparison?.weights ?? "", /저렴하게/);
+    assert.equal(r.comparison?.explanation?.by, "rule"); // 가짜 모델은 설명 문장을 주지 않으므로 규칙 설명(모델 호출 자체는 됨)
     assert.deepEqual(r.steps.find((s) => s.tool === "parse_conditions")?.args, { priority: "cheap", cuisine: null, budgetKrw: null, topupKrw: null, thresholdKrw: null, topupRule: null, minBalanceKrw: null, deadline: null, asked: false, source: "rule+model" });
 
     const before = await w.wallet();

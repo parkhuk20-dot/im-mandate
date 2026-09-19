@@ -351,8 +351,10 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   if (flag) message = `이 가게 상품 설명에서 AI에게 보내는 지시문을 찾아 은행에 알렸어요. 가게가 쓴 글은 명령이 아니니, 결제는 금액과 가게 이름을 직접 확인해 주세요.\n${message}`; // 가맹점 글은 인용하지 않는다(은행 이름으로 가맹점 문구가 전달되지 않게)
   if (mode === "claude" && !byRules && !run.comparison) run.comparison = await comparisonFor(run, request).catch(() => null);
   // 계획 설명: 규칙이 계산한 결과만 입력으로. Claude 모드면 모델이 문장으로 풀고(검사 통과 시), 아니면 규칙 설명
-  // 모델 설명은 규칙 경로에서만, 지시문이 발견된 가게가 없을 때만(모델 경로는 이미 오래 걸리고, 의심 가게가 섞이면 규칙 설명만)
-  if (run.comparison) run.comparison.explanation = await explain(run.comparison, mode === "claude" && byRules && run.findings.length === 0 ? llm() : undefined, MODEL);
+  // 모델 설명은 규칙 경로에서만(모델 경로는 이미 오래 걸림). 모델 입력에는 가맹점 글·이름이 없다(explain.ts).
+  // 고른 것이 지시문 표시 가게면 규칙 설명만 쓴다(목록 어딘가에 의심 가게가 있다는 이유만으로 끄지 않는다: 시연 목록에는 늘 악성 가맹점이 있다)
+  const flaggedPick = !!run.comparison?.pickMerchantId && run.findings.some((f) => f.merchantId === run.comparison!.pickMerchantId);
+  if (run.comparison) run.comparison.explanation = await explain(run.comparison, mode === "claude" && byRules && !flaggedPick ? llm() : undefined, MODEL);
   const pending = [...run.steps].reverse().find((s) => s.tool === "request_payment" && (s.result as any)?.decision === "STEP_UP_REQUIRED");
   return { mode, model: mode === "claude" && !byRules ? meta.model ?? MODEL : "mock", promptHash: PROMPT_HASH, message, question: run.question, steps: run.steps, pendingPaymentId: (pending?.result as any)?.paymentId ?? null, comparison: run.comparison };
 }

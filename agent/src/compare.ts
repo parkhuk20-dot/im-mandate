@@ -16,6 +16,7 @@ export type Comparison = {
   basis: string | null;     // 적용된 위임과 한도(에이전트가 채운다)
   factors?: string[];       // 이 결정에 영향을 준 것(규칙이 만든 문장). 설명(explain.ts)의 유일한 입력. 가게·메뉴·고지서 이름은 {pick}으로 둔다(가맹점 글이 모델에 가지 않게)
   pickName?: string;        // {pick} 자리에 화면에서만 넣을 이름
+  pickMerchantId?: string;  // 고른 것의 가맹점(지시문 표시 가게면 모델 설명을 쓰지 않는다)
   explanation?: { text: string; by: "model" | "rule" } | null; // 사람 말 설명. 모델은 factors·reason만 보고 쓰고, 입력에 없는 숫자를 쓰면 버린다
 };
 
@@ -99,7 +100,7 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     `합계 ${won(best.o.total)}(메뉴 ${won(best.o.menu.priceKrw)} + 배달비 ${won(best.o.store.deliveryFeeKrw)}${best.o.store.localCurrencyDiscountKrw ? ` - 지역화폐 할인 ${won(best.o.store.localCurrencyDiscountKrw)}` : ""}) · 약 ${best.o.eta}분`,
     ...(Number.isFinite(budget) ? [`예산 ${won(budget)} 안이에요(말씀하신 금액과 맡기신 1회 한도 중 작은 쪽)`] : []),
   ];
-  if (best) comparison.pickName = `${best.o.store.name} ${best.o.menu.name}`;
+  if (best) { comparison.pickName = `${best.o.store.name} ${best.o.menu.name}`; comparison.pickMerchantId = best.o.merchantId; }
   return { best: best?.o ?? null, top, comparison, pref: prefLabel };
 }
 
