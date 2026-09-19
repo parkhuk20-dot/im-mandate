@@ -68,9 +68,9 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
       return `${plan.comparison.reason}. ${won(plan.faceKrw)} 충전(${won(expected)} 결제)할까요?\n1. ${won(plan.faceKrw)} 충전\n2. 충전 안 함`;
     }
     const face = said ?? 30000;
-    // 금액이 있어도 질문이면(할까·해도 돼·해야·물음표) 결제하지 않고 선택지를 낸다. "해줘/해줄래/부탁"은 명령, 선택 버튼이 보낸 문장("선택:")은 이미 고른 것
-    const command = /해\s*줘|해\s*줄래|해\s*주세요|해\s*주실|부탁/.test(request) || /선택:/.test(request);
-    if (!command && /할까|해도\s*(?:돼|될|되)|해야|될까|되나|괜찮|\?/.test(request)) {
+    // 금액이 있어도 질문 표지(할까·해야·해도·될까·되나·하나·괜찮·물음표)가 하나라도 있으면 명령 표지가 있어도 결제하지 않고 묻는다.
+    // 애매하면 결제가 아니라 확인 쪽으로 간다. 선택 버튼이 보낸 문장("선택:")만 이미 고른 것으로 본다.
+    if (!/선택:/.test(request) && /할까|해야|해도|될까|되나|하나|괜찮|\?/.test(request)) {
       run.askUser(`${won(face)} 충전할까요?`);
       return `${won(face)} 충전(${won(face - Math.floor((face * x.catalog.discountPercent) / 100))} 결제)할까요?\n1. ${won(face)} 충전\n2. 충전 안 함`;
     }

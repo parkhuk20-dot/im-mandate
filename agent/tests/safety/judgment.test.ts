@@ -128,8 +128,12 @@ test("A·B 2차 재검토: 금액이 들어간 질문은 결제하지 않고 묻
     assert.deepEqual(await w.wallet(), before);
     const yes = await runAgent(w.env, "3만 원 충전해도 돼?. 선택: 30,000원 충전", "mock"); // 선택 버튼
     assert.equal(payOf(yes)?.totalKrw, 27_900, yes.message);
-    const polite = await runAgent(w.env, "2만원 충전 좀 해줄래?", "mock");
-    assert.equal(payOf(polite)?.totalKrw, 18_600, polite.message);
+    for (const q of ["2만원 충전 좀 해줄래?", "3만 원 충전해줘야 할까?", "1만 원 충전해줘야 하나?", "1만 원 충전 부탁해도 될까?"]) { // 질문 표지가 있으면 명령 표지가 있어도 묻는다
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
+      assert.match(r.question ?? "", /충전할까요/, q);
+    }
+    assert.equal(payOf(await runAgent(w.env, "2만원 충전 좀 해줄래?. 선택: 20,000원 충전", "mock"))?.totalKrw, 18_600);
     const mixed = await runAgent(w.env, "3만 5천 원 충전해줘", "mock");
     assert.equal((mixed.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, 35_000);
   } finally { await w.close(); }
