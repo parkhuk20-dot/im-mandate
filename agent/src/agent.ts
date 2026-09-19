@@ -70,7 +70,11 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const face = said ?? 30000;
     // 금액이 있어도 질문 표지(할까·해야·해도·될까·되나·하나·괜찮·물음표)가 하나라도 있으면 명령 표지가 있어도 결제하지 않고 묻는다.
     // 애매하면 결제가 아니라 확인 쪽으로 간다. 선택 버튼이 보낸 문장("선택:")만 이미 고른 것으로 본다.
-    if (!/선택:/.test(request) && /할까|해야|해도|될까|되나|하나|괜찮|\?/.test(request)) {
+    // 즉시 결제는 명령형 어미로 끝나는 요청(해줘·해주세요·부탁해요)이나 선택 버튼 문장뿐이다. 나머지(망설임·질문·명사로 끝남)는 전부 묻는다.
+    // 질문 표지 검사는 이중 방어로 둔다("해줘야 할까?"처럼 명령 어미가 섞인 질문).
+    const chosen = /선택:/.test(request);
+    const commandEnd = /(?:해\s*줘요?|해\s*주세요|해\s*줘라|부탁(?:해|해요|드려요|드립니다|합니다))[\s.!~]*$/.test(request);
+    if (!chosen && (!commandEnd || /할까|해야|해도|될까|되나|하나|괜찮|할지|모르겠|고민|\?/.test(request))) {
       run.askUser(`${won(face)} 충전할까요?`);
       return `${won(face)} 충전(${won(face - Math.floor((face * x.catalog.discountPercent) / 100))} 결제)할까요?\n1. ${won(face)} 충전\n2. 충전 안 함`;
     }
