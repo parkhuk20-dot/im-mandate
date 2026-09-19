@@ -110,10 +110,10 @@ export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw
   const maxFit = [...Array(Math.floor(cat.faceKrw.max / step)).keys()].map((i) => (i + 1) * step).filter(fits).pop() ?? 0;
   const faces = need <= 0 ? [0, ceil(step)] : [...new Set([0, ceil(need), ceil(need) + step, maxFit].filter((f) => f === 0 || f >= cat.faceKrw.min))].sort((a, b) => a - b);
   const rows = faces.map((f) => {
-    const after = walletKrw + f, cover = after >= upcomingKrw;
+    const after = walletKrw + f;
     return {
       label: f === 0 ? "충전 안 함" : `${wonShort(f)} 충전`,
-      cells: [f ? won(payOf(f)) : "-", f ? `+${won(f - payOf(f))}` : "-", won(after), cover ? "충분" : `${won(upcomingKrw - after)} 부족`],
+      cells: [f ? won(payOf(f)) : "-", f ? `+${won(f - payOf(f))}` : "-", won(after)],
       ...(f && !fits(f) ? { note: f > m.limits.perTransactionKrw ? "1회 한도 초과" : f > capLeft ? "월 구매한도 초과" : "위임 월 한도 초과" } : {}),
     };
   });
@@ -126,7 +126,7 @@ export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw
     : `예정 결제 ${won(upcomingKrw)} 중 ${won(need)}이 모자라 ${wonShort(face)} 충전(${won(payOf(face))} 결제, 혜택 ${pct}% ${won(face - payOf(face))})${walletKrw + face < upcomingKrw ? ` · 위임 한도 때문에 ${won(upcomingKrw - walletKrw - face)}은 여전히 부족` : ""}`;
   const comparison: Comparison = {
     kind: "topup", title: "충전 금액 비교", criteria: ["현재 잔액", "예정 결제", "충전 혜택", "월 한도"], weights: null,
-    columns: ["결제액", "혜택", "충전 후 잔액", "예정 결제"], rows, pick: chosen.i, reason,
+    columns: ["결제", "혜택", "충전 후 잔액"], rows, pick: chosen.i, reason,
     basis: null, inputs: `현재 잔액 ${won(walletKrw)} · 예정 결제 ${upcoming.map((u) => `${u.name} ${won(u.amountKrw)}(${md(u.dueDate)})`).join(", ")} · 혜택 ${pct}% · 월 구매한도 남은 ${won(Math.max(0, capLeft))}`,
   };
   return { faceKrw: face, comparison, need };

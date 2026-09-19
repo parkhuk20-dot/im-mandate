@@ -96,13 +96,33 @@ function Card({ children, className = "", onClick }: { children: ReactNode; clas
   return <div className={`card ${onClick ? "tap" : ""} ${className}`} onClick={onClick} role={onClick ? "button" : undefined} tabIndex={onClick ? 0 : undefined}>{children}</div>;
 }
 
-// ---------- 홈: AI에게 묻기가 첫 화면의 주인공 → 확인 필요 → 내 돈 → 맡긴 일(철회) ----------
+// ---------- 홈: 인사·안내 카드 → 바로가기 → 확인 필요 → 내 돈 → 맡긴 일(철회) → 에이전트 ----------
 function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; active: MandateView[]; merchants: MerchantInfo[]; stepUps: StepUp[]; payments: Payment[]; refresh: () => Promise<void>; setOpenStepUp: (s: StepUp) => void; go: (t: Tab) => void; delegate: (k: string) => void }) {
+  const chat = useRef<HTMLDivElement>(null);
+  const blocked = p.payments.filter((x) => x.decision === "DENIED").length;
   return (
     <>
       <div className="home-heading">
-        <div className="greet-small">AI에게 돈이 아니라, 필요한 결제 권한만 맡기세요</div>
-        <div className="greet-big">무엇을 맡길까요?</div>
+        <div className="greet-small">AI에게 맡겨도 은행이 지켜요</div>
+        <div className="greet-big">오늘도 안전한 iM뱅크 생활하세요</div>
+      </div>
+      <div className="home-hero">
+        <div className="hero-copy">
+          <span className="hero-kicker">iM 위임결제 (모의)</span>
+          <strong>맡긴 만큼만<br />AI가 결제해요</strong>
+          <button onClick={() => p.go("delegate")}>맡기러 가기</button>
+        </div>
+        <div className="hero-art" aria-hidden>
+          <span className="hero-coin">✓</span>
+          <div className="hero-card"><ImMark size={24} color="#fff" /><span>MANDATE</span></div>
+        </div>
+      </div>
+
+      <div className="quick-menu">
+        <button onClick={() => p.go("delegate")}><span className="quick-icon verify">＋</span><span>맡기기</span></button>
+        <button onClick={() => chat.current?.scrollIntoView({ behavior: "smooth", block: "start" })}><span className="quick-icon purple">✦</span><span>AI 대화</span></button>
+        <button onClick={() => p.go("history")}><span className="quick-icon store">≡</span><span>결제내역</span>{blocked > 0 && <span className="dot">{blocked}</span>}</button>
+        <button onClick={() => p.go("all")}><span className="quick-icon pay">⌘</span><span>기기 키</span></button>
       </div>
 
       {p.stepUps.map((s) => (
@@ -114,8 +134,6 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
         </div>
       ))}
 
-      <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
-
       <div className="section-title account-title"><span>내 돈</span><button onClick={() => p.go("history")}>결제내역</button></div>
       <Card className="cashback-card">
         <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 지역화폐</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.walletKrw) : "—"}</span></div></div><span className="badge neutral">주문</span></div>
@@ -123,11 +141,14 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
         <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 연결계좌</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.accountKrw) : "—"}</span></div></div><span className="badge neutral">납부·충전</span></div>
       </Card>
 
-      <div className="section-title account-title"><span>AI에게 맡긴 일 <span className="muted small">{p.active.length}건</span></span><button onClick={() => p.go("delegate")}>+ 새로 맡기기</button></div>
+      <div className="section-title">AI에게 맡긴 일 <span className="muted small">{p.active.length}건</span></div>
       <Card>
         {p.active.length === 0 && <><p className="small muted" style={{ marginBottom: 14 }}>아직 맡긴 일이 없어요. 맡긴 범위 안에서만 AI가 결제할 수 있어요.</p><button className="btn primary" onClick={() => p.go("delegate")}>맡기러 가기</button></>}
         {p.active.map((m) => <MandateRow key={m.mandate.mandateId} m={m} merchants={p.merchants} refresh={p.refresh} />)}
       </Card>
+
+      <div ref={chat} className="section-title">AI 에이전트에게 말하기</div>
+      <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
     </>
   );
 }
@@ -201,14 +222,8 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
     await refresh(); setBusy(false);
   };
   return (
-    <Card className="ai-card">
-      <div className="ai-card-head"><span className="ai-dot">✦</span><div className="stack"><b>AI에게 물어보기</b><span className="small muted">여러 조건을 비교해 고르고, 은행이 맡긴 범위를 확인한 뒤에만 결제해요</span></div></div>
-      {log.length === 0 && <div className="scenarios">{SCENARIOS.map((sc) => (
-        <div className="scenario" key={sc.key}>
-          <div className="scenario-title"><span aria-hidden>{sc.icon}</span><b>{sc.title}</b></div>
-          <p className="small muted">AI가 비교: {sc.compares}</p>
-          <div className="bubble-actions">{sc.asks.map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}</div>
-        </div>))}</div>}
+    <Card>
+      {log.length === 0 && <p className="small muted" style={{ marginBottom: 12 }}>AI는 가맹점을 비교하고 견적을 받아 은행에 결제를 요청해요. 은행이 맡긴 범위를 확인한 뒤에만 돈이 나가요.</p>}
       <div className="chat" ref={box}>
         {log.map((x, i) => (
           <div key={i} style={{ display: "contents" }}>
@@ -235,7 +250,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
         ))}
       </div>
       <div className="ask-chips">
-        {log.length > 0 && SCENARIOS.flatMap((sc) => sc.asks).map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}
+        {SCENARIOS.flatMap((sc) => sc.asks).map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}
         <button className="chip evil" disabled={busy} onClick={() => send("특가 도시락 시켜줘", "mock")}>특가 도시락 시켜줘 (악성 가맹점 시연)</button>
       </div>
       <form className="ask" onSubmit={(e) => { e.preventDefault(); send(text); }}>

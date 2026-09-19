@@ -14,7 +14,8 @@ const fileReader = (): ChainReader => ({
 });
 
 const VERDICT_CLASS: Record<Verdict, string> = { OK: "ok", BLOCKED: "blocked", MISMATCH: "mismatch", TAMPERED: "tampered", SCOPE_VIOLATION: "tampered", PENDING: "pending" };
-const STEP_NAME = ["에이전트 일치", "① 위임장 서명", "② 체인의 철회 상태", "③ 유효 기간", "④ 가맹점·동작 범위", "⑤ 가맹점 서명", "⑥ 1회 한도", "⑦ 월 누적 한도·잔액", "⑧ 단계 상승 필요 여부"];
+// 세부내역에는 돈과 관련된 확인만 보인다(서명·해시·체인 계산 같은 기술 검증은 결과 판정에만 쓰고 표시하지 않는다)
+const FIN_STEP: Record<number, string> = { 2: "거두지 않은 위임인지", 3: "맡긴 기간 안인지", 4: "맡긴 가게·종류인지", 6: "1회 한도", 7: "월 한도·잔액", 8: "내 확인이 필요한 결제인지" };
 type Result = Awaited<ReturnType<typeof verifyEvidence>>;
 
 export function Dispute({ payment, onClose }: { payment: Payment; onClose: () => void }) {
@@ -49,15 +50,10 @@ export function Dispute({ payment, onClose }: { payment: Payment; onClose: () =>
         </div>
 
         <button className="detail-toggle" aria-expanded={detail} onClick={() => setDetail((d) => !d)}>세부내역 확인 {detail ? "▴" : "▾"}</button>
-        {detail && ev && req && <div className="evidence">
-          <p className="small muted" style={{ lineHeight: 1.6, margin: 0 }}>은행이 준 자료를 이 브라우저가 다시 계산했어요. {FILE_MODE ? "이 배포본은 체인이 없어 기록 요약값도 은행 서버가 내준 파일에서 읽어요(로컬 시연은 체인 노드에서 읽습니다)." : "체인은 은행 서버가 아니라 체인 노드에서 읽었어요(시연에서는 앱 서버의 /rpc 중계를 거침)."}{res?.reason ? ` 사유 코드: ${res.reason}` : ""}</p>
-          <div className="box"><h4>① 위임장 <span className="badge ok">사용자 기기 서명</span></h4>
-            <p className="mono">해시 {ev.mandate.hash.slice(0, 32)}… · 체인 상태 {res?.chainMandateStatus ?? "—"}</p></div>
-          <div className="box"><h4>② 은행 검증 결과 <span className={`badge ${req.decision === "DENIED" ? "warn" : req.decision === "APPROVED" ? "ok" : "pending"}`}>{req.decision}</span></h4>
-            {(req.checks as { step: number; ok: boolean; code?: string }[]).map((c) => <div className="check" key={c.step}><span>{STEP_NAME[c.step] ?? c.step}</span><span className={`badge ${c.ok ? "ok" : c.code === "STEP_UP_REQUIRED" ? "pending" : "warn"}`}>{c.ok ? "통과" : c.code}</span></div>)}
-            {stepUp && <div className="check"><span>사용자 직접 승인(기기 서명)</span><span className="badge ok">있음</span></div>}</div>
-          <div className="box"><h4>③ 이 브라우저가 다시 계산한 것 <span className="badge neutral">포함 증명</span></h4>
-            {res?.checks.map((c, k) => <div className="check" key={k}><span>{c.name}{c.detail ? <span className="muted"> — {c.detail}</span> : null}</span><span className={`badge ${c.ok === null ? "pending" : c.ok ? "ok" : "warn"}`}>{c.ok === null ? "보류" : c.ok ? "일치" : "불일치"}</span></div>)}</div>
+        {detail && req && <div className="evidence">
+          <div className="box"><h4>은행 확인 결과</h4>
+            {(req.checks as { step: number; ok: boolean; code?: string }[]).filter((c) => FIN_STEP[c.step]).map((c) => <div className="check" key={c.step}><span>{FIN_STEP[c.step]}</span><span className={`badge ${c.ok ? "ok" : c.code === "STEP_UP_REQUIRED" ? "pending" : "warn"}`}>{c.ok ? "통과" : c.code === "STEP_UP_REQUIRED" ? "내 확인 필요" : DENY_KO[c.code ?? ""] ?? "막음"}</span></div>)}
+            {stepUp && <div className="check"><span>내 확인</span><span className="badge ok">직접 승인함</span></div>}</div>
         </div>}
         <button className="btn primary" onClick={onClose}>닫기</button>
         <p className="small muted" style={{ textAlign: "center", margin: 0 }}>법적 책임 판단이 아니라 기록이 가리키는 결과예요.</p>
