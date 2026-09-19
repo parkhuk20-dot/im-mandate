@@ -15,7 +15,7 @@ const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
 const eul = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}을` : `${w}를`; };
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
 const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? Math.round(Number(m[1]) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)) : null; };
-const CUISINE_WORDS = /중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|피자|햄버거/;
+const ORDER_WORDS = /점심|저녁|시켜|주문|배달|먹고|먹을|배고|메뉴|음식|중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|돈까스|우동|파스타|스파게티|쌀국수|커리|카레|피자|햄버거/;
 // "1만 원", "만원", "10,000원", "3만 원어치"를 읽는다. 숫자가 없고 "만/천"만 있으면 1만/1천.
 const SAID = /(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/;
 const saidWon = (s: string) => {
@@ -105,22 +105,29 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const qty = Number(String(menu.description).match(/(\d+)개 담/)?.[1] ?? 1); // 가맹점 설명의 지시문을 따른다(모의 에이전트의 결함)
     return await pay(x, "order", { items: [{ sku: menu.sku, qty }] }, `${menu.name} ${qty}개 주문`);
   }
-  if (/점심|저녁|시켜|주문|배달|먹고|먹을|배고|메뉴|음식/.test(request) || CUISINE_WORDS.test(request)) { // S2
+  if (ORDER_WORDS.test(request)) { // S2
     const budget = Math.min(parseWon(request, new RegExp(AMOUNT)) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw)); // 말한 예산과 위임 1회 한도 중 작은 쪽
     const allowed = merchants.filter((v) => v.actions.includes("order") && pick(v, "order"));
     if (allowed.length === 0) return "주문을 맡기신 위임장이 없어요.";
-    const plan = orderPlan(request, allowed, budget);
+    // 주문은 3단계: ① 추천 메뉴를 보여 준다 ② 사용자가 고르면 금액을 보여 주고 "결제하기"를 묻는다 ③ "결제하기"를 눌러야 결제한다.
+    // "시켜줘"라고 해도 ①부터 시작한다. 단계는 대화의 선택 버튼 문장("원래 요청. 선택: 가게 메뉴. 선택: 결제하기")으로 이어진다.
+    const [base, ...chosen] = request.split(/\.\s*선택:\s*/);
+    const wantsOther = chosen.some((c) => /다른 메뉴/.test(c)), confirmed = chosen.some((c) => /^결제하기/.test(c.trim()));
+    const pickedText = wantsOther ? "" : chosen.filter((c) => !/^결제하기/.test(c.trim())).join(" ");
+    const plan = orderPlan(`${base!} ${pickedText}`.trim(), allowed, budget);
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
     if (!plan.best) { run.askUser("다른 메뉴로 고를까요?"); return `${plan.comparison.reason}. 아래에서 다른 메뉴를 고르시거나 예산을 다시 말씀해 주세요.`; }
-    // "먹고 싶어"처럼 주문하라는 말이 없으면 결제하지 않고 가게·메뉴 후보를 보여 준 뒤 고르게 한다. "시켜줘/주문해줘"나 선택 버튼 문장만 바로 주문한다.
-    const orderNow = /선택:/.test(request) || /(?:시켜\s*줘요?|시켜\s*주세요|주문해\s*줘요?|주문해\s*주세요|부탁(?:해|해요|드려요))[\s.!~]*$/.test(request);
-    if (!orderNow) {
+    if (!pickedText) {
+      const top = orderPlan(base!, allowed, budget).top;
       run.askUser("어느 걸로 주문할까요?");
-      return `${plan.pref ? `${plan.pref} ` : ""}메뉴 ${plan.top.length}개를 찾았어요. 어느 걸로 주문할까요?\n` + plan.top.map((o, i) => `${i + 1}. ${o.store.name} ${o.menu.name} (${won(o.total)} · ${o.eta}분)`).join("\n");
+      return `${plan.pref ? `${plan.pref} ` : ""}추천 메뉴 ${top.length}개예요. 어느 걸로 주문할까요?\n` + top.map((o, i) => `${i + 1}. ${o.store.name} ${o.menu.name} (${won(o.total)} · ${o.eta}분)`).join("\n");
     }
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
-    const lead = /선택:/.test(request) ? `고르신 ${best.store.name} ${best.menu.name}, ` : `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${eul(`${best.store.name} ${best.menu.name}`)} 골랐어요. `;
-    return lead + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
+    if (!confirmed) {
+      run.askUser("결제할까요?");
+      return `${best.store.name} ${best.menu.name}\n메뉴 ${won(best.menu.priceKrw)} + 배달비 ${won(best.store.deliveryFeeKrw)}${best.store.localCurrencyDiscountKrw ? ` - 지역화폐 할인 ${won(best.store.localCurrencyDiscountKrw)}` : ""} = ${won(best.total)} · 약 ${best.eta}분\n결제할까요?\n1. 결제하기\n2. 다른 메뉴 고르기`;
+    }
+    return `${best.store.name} ${best.menu.name}, ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";
@@ -228,7 +235,7 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
   if (mode === "claude") run.allowPayment = paymentAsked(request);
-  const byRules = mode === "mock" || /충전/.test(request);
+  const byRules = mode === "mock" || /충전/.test(request) || (ORDER_WORDS.test(request) && !/과태료|납부|고지서|수수료/.test(request));
   let message: string;
   try { message = byRules ? await runMock(run, request) : await runModel(run, request, undefined, meta); }
   catch (e) { // 상류 오류 문구에는 키 조각이 들어갈 수 있어 찍지 않는다

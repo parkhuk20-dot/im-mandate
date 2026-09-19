@@ -77,7 +77,11 @@ test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 �
 
     // S2: 최저 합계 11,500을 고르고, 처음 보는 가맹점이라 단계 상승 → 사용자 기기 서명 → 실행 → 에이전트가 가맹점 확정
     const foodMandate = await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
-    const s2 = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock");
+    const list = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock"); // ① 추천만(결제 없음)
+    assert.equal(lastPay(list), undefined); assert.match(list.message, /1\. 모의 한식당 비빔밥 \(11,500원/);
+    const confirm = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥", "mock"); // ② 고르면 결제하기를 묻는다
+    assert.equal(lastPay(confirm), undefined); assert.match(confirm.message, /11,500원[\s\S]*1\. 결제하기/);
+    const s2 = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥. 선택: 결제하기", "mock"); // ③ 결제하기
     assert.deepEqual([lastPay(s2).decision, lastPay(s2).totalKrw, lastPay(s2).reasons], ["STEP_UP_REQUIRED", 11_500, ["FIRST_TIME_MERCHANT"]], s2.message);
     assert.equal((await w.wallet()).walletKrw, 18_000); // 승인 전에는 돈이 나가지 않는다
     assert.equal((await new AgentRun(w.env).resume(s2.pendingPaymentId!)).decision, "STEP_UP_REQUIRED");
@@ -110,20 +114,23 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
   try {
     await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
     const quoted = (r: Awaited<ReturnType<typeof runAgent>>) => (r.steps.find((s) => s.tool === "get_quote")?.args as any)?.items?.[0]?.sku;
+    const first = (r: Awaited<ReturnType<typeof runAgent>>) => r.message.match(/^1\. (.+?) \(/m)?.[1]; // 추천 1순위
     const plain = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock");
-    assert.equal(quoted(plain), "hs-bibim"); // 선호가 없으면 가격이 가장 크게 작용
+    assert.equal(quoted(plain), undefined); assert.equal(first(plain), "모의 한식당 비빔밥"); // 선호가 없으면 가격이 가장 크게 작용
     assert.equal(plain.comparison?.rows.length, 7); // 비교한 개수 = 표에 보인 개수
     assert.equal(plain.comparison?.rows[plain.comparison.pick!]?.label, "모의 한식당 비빔밥");
     const ask = await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock");
     assert.equal(quoted(ask), undefined); // 주문하라는 말이 없으면 후보만 보여 준다
     assert.match(ask.message, /1\. 모의 중화반점 짜장면 \(12,000원 · 20분\)/);
-    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서. 선택: 모의 중화반점 짬뽕", "mock")), "jh-jjamppong"); // 선택 버튼: 고른 가게·메뉴 그대로
-    assert.equal(quoted(await runAgent(w.env, "빨리 먹을 수 있는 걸로 점심 시켜줘", "mock")), "jh-jjajang"); // 도착 20분
-    assert.equal(quoted(await runAgent(w.env, "칼국수 시켜줘", "mock")), "gs-kalguksu");
+    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서. 선택: 모의 중화반점 짬뽕", "mock")), undefined); // 고르면 먼저 결제하기를 묻는다
+    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서. 선택: 모의 중화반점 짬뽕. 선택: 결제하기", "mock")), "jh-jjamppong"); // 고른 가게·메뉴 그대로
+    assert.equal(first(await runAgent(w.env, "빨리 먹을 수 있는 걸로 점심 시켜줘", "mock")), "모의 중화반점 짜장면"); // 도착 20분
+    assert.equal(first(await runAgent(w.env, "칼국수 시켜줘", "mock")), "모의 국수집 칼국수");
+    assert.match((await runAgent(w.env, "칼국수 시켜줘. 선택: 모의 국수집 칼국수. 선택: 다른 메뉴 고르기", "mock")).message, /추천 메뉴/); // 다시 목록
     const sushi = await runAgent(w.env, "초밥 먹고 싶어", "mock");
     assert.equal(quoted(sushi), undefined); assert.match(sushi.message, /초밥 메뉴가 없어요/);
     const again = await runAgent(w.env, "중국집 음식 시켜줘", "mock");
-    assert.equal(quoted(again), "jh-jjajang");
+    assert.equal(first(again), "모의 중화반점 짜장면");
     assert.deepEqual(again.comparison?.rows.map((r) => r.score), (await runAgent(w.env, "중국집 음식 시켜줘", "mock")).comparison?.rows.map((r) => r.score));
 
     // 충전 판단: 잔액 18,000, 예정 결제 45,000 → 27,000 부족 → 3만 원 충전(27,900 결제)

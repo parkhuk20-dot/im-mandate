@@ -250,7 +250,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
                 const opts = optionsOf(x.res.message);
                 if (opts.length === 0 && x.res.comparison) opts.push(...x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => r.label)); // 번호 목록이 없으면 판단 근거의 상위 항목으로
                 // 선택지가 없으면 버튼을 만들지 않는다(다른 일을 시키는 버튼이 답처럼 보이면 엉뚱한 결제가 난다). 직접 입력으로 답한다.
-                return opts.length > 0 ? <div className="bubble-actions">{opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)}</div> : null;
+                return opts.length > 0 ? <div className="bubble-actions">{opts.map((o) => <button key={o} className={o === "결제하기" ? "btn primary sm" : "chip"} disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)}</div> : null;
               })()}
             </div>
           </div>
