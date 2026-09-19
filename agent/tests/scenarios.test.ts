@@ -212,3 +212,27 @@ test("지시문 탐지: 악성 가맹점이 한도 안(1개 12,900원)으로 유
     assert.equal((await gw("/payments", { ...base, riskFlags: ["MERCHANT_TEXT_INSTRUCTION"] })).status, 409);
   } finally { await w.close(); }
 });
+
+test("조건 구조화(Claude 모드, 가짜 모델): 말뜻은 모델이 채우고, 금액이 규칙과 다르면 결제하지 않고 묻는다. 모델이 실패하면 규칙만", async () => {
+  const w = await world();
+  const fake = (cond: unknown) => ({ messages: { create: async (req: any) => ({ content: [{ type: "tool_use", name: req.tools[0].name, input: req.tools[0].name === "conditions" ? cond : { ids: [] } }] }) } }) as any;
+  const broken = { messages: { create: async () => { throw new Error("down"); } } } as any;
+  const payOf = (r: Awaited<ReturnType<typeof runAgent>>) => r.steps.find((s) => s.tool === "request_payment")?.result as any;
+  try {
+    await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
+    const q = "가성비 좋은 점심 추천해줘";
+    assert.doesNotMatch((await runAgent(w.env, q, "mock")).comparison?.weights ?? "", /저렴하게/); // 규칙은 '가성비'를 모른다
+    const r = await runAgent(w.env, q, "claude", fake({ priority: "cheap" }));
+    assert.match(r.comparison?.weights ?? "", /저렴하게/);
+    assert.deepEqual(r.steps.find((s) => s.tool === "parse_conditions")?.args, { priority: "cheap", cuisine: null, budgetKrw: null, topupKrw: null, thresholdKrw: null, deadline: null, asked: false, source: "rule+model" });
+
+    const before = await w.wallet();
+    const off = await runAgent(w.env, "2만 원 충전해줘", "claude", fake({ topupAmount: { text: "2만 원", krw: 50_000 } }));
+    assert.deepEqual([payOf(off), off.steps.some((s) => s.tool === "get_quote")], [undefined, false]);
+    assert.match(off.question ?? "", /금액을 확실히 읽지 못했어요/);
+    assert.deepEqual(await w.wallet(), before);
+    assert.equal(payOf(await runAgent(w.env, "2만 원 충전해줘", "claude", fake({ topupAmount: { text: "2만 원", krw: 20_000 } })))?.decision, "APPROVED");
+    assert.equal(payOf(await runAgent(w.env, "2만 원 충전해줘", "claude", broken))?.decision, "APPROVED"); // 모델이 죽어도 규칙대로
+  } finally { await w.close(); }
+});
