@@ -216,7 +216,6 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
                   ? opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)
                   : TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.title}</button>)}</div>;
               })()}
-              {x.res && x.res.steps.length > 0 && <details><summary className="small muted">도구 호출 {x.res.steps.length}건 · {x.res.model}</summary><ol className="steps">{x.res.steps.map((s, j) => <li key={j}><b>{s.tool}</b> {stepText(s)}</li>)}</ol></details>}
             </div>
           </div>
         ))}
@@ -232,13 +231,6 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
     </Card>
   );
 }
-const stepText = (s: RunResult["steps"][number]) => {
-  const r = s.result as Record<string, unknown>;
-  if (s.tool === "list_merchants") return `가맹점 ${(r.merchants as unknown[] | undefined)?.length ?? 0}곳`;
-  if (s.tool === "get_quote") return r.error ? `실패: ${String(r.error)}` : `${String(r.merchantId)} → ${won(Number(r.totalKrw))}`;
-  if (s.tool === "request_payment") return `${String(r.decision ?? r.error)}${r.reason ? ` (${String(r.reason)})` : ""}`;
-  return "";
-};
 
 // ---------- 단계 상승: 금액·상대를 크게 보여 주고 기기 키로 서명 ----------
 function StepUpSheet({ s, device, onClose }: { s: StepUp; device: DeviceKey; onClose: () => void }) {
