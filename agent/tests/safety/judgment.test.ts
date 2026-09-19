@@ -12,7 +12,7 @@ import { FileAnchorAdapter } from "../../../ledger/src/anchor.ts";
 import { keyIdOf, newKey, signDoc, signHash, spkiOf } from "../../../ledger/src/sig.ts";
 import type { IntentMandateCore, MerchantEntry } from "../../../ledger/src/types.ts";
 import { allDefs, createMerchant } from "../../../merchants/src/merchants.ts";
-import { runAgent } from "../../src/agent.ts";
+import { paymentAsked, runAgent } from "../../src/agent.ts";
 import { AgentRun } from "../../src/tools.ts";
 
 const listen = (srv: Server) => new Promise<string>((ok) => srv.listen(0, () => ok(`http://127.0.0.1:${(srv.address() as { port: number }).port}`)));
@@ -137,5 +137,19 @@ test("A·B 2차 재검토: 금액이 들어간 질문은 결제하지 않고 묻
     for (const q of ["3만원 충전해줘", "1만 원 충전해 주세요.", "2만 원 충전 부탁해요!"]) assert.equal(payOf(await runAgent(w.env, q, "mock"))?.decision, "APPROVED", q); // 명령형 어미는 결제
     const mixed = await runAgent(w.env, "3만 5천 원 충전해줘", "mock");
     assert.equal((mixed.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, 35_000);
+  } finally { await w.close(); }
+});
+
+test("Claude 모드 결제 차단: 결제하라고 하지 않은 요청이면 모델이 request_payment를 불러도 은행에 보내지 않는다", async () => {
+  for (const [q, ok] of [["파스타 먹고 싶어", false], ["중국집 음식 먹고 싶어", false], ["충전해야 할까?", false], ["2만 원 안에서 점심 시켜줘", true], ["이번 달 과태료 기한 안에 내줘", true], ["파스타 먹고 싶어. 선택: 봉골레 스파게티", true]] as const)
+    assert.equal(paymentAsked(q), ok, q);
+  const w = await world();
+  try {
+    const mid = await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    const run = new AgentRun(w.env); run.allowPayment = false;
+    const { mandates } = await run.context();
+    const q = await run.getQuote("delivery-mock", { items: [{ sku: "hs-bibim", qty: 1 }] }) as any;
+    assert.equal((await run.requestPayment(mid, q.cartId, mandates) as any).decision, "NOT_REQUESTED");
+    assert.equal((await w.user("GET", "/payments")).body.payments.length, 0); // 은행에는 아무 요청도 없다
   } finally { await w.close(); }
 });

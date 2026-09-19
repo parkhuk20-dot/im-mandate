@@ -67,7 +67,7 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     ...(x.score !== null ? { score: x.score } : { note: "예산 초과" }),
   }));
   const reason = best
-    ? `${best.o.store.name} ${best.o.menu.name}: 합계 ${won(best.o.total)} · ${best.o.eta}분 도착${prefLabel ? ` · ${prefLabel} 선호에 맞음` : ""} → ${best.score}점으로 1위`
+    ? `${best.o.store.name} ${best.o.menu.name}: 합계 ${won(best.o.total)} · ${best.o.eta}분 도착${prefLabel ? ` · ${prefLabel} 선호에 맞음` : ""} → 1위`
     : prefLabel && !all.some(wants) ? `등록된 가게 중에 ${prefLabel} 메뉴가 없어요${pref && dish && all.some((o) => o.store.cuisine === pref) ? `(${pref}은 다른 메뉴가 있어요)` : ""}`
     : prefLabel ? `예산 ${won(budget)} 안에서 ${prefLabel} 메뉴를 찾지 못했어요` : `예산 ${won(budget)} 안에서 주문할 수 있는 메뉴가 없어요`;
   const comparison: Comparison = {

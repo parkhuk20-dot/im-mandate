@@ -185,21 +185,23 @@ const SCENARIOS = [
   { key: "topup", icon: "💳", title: "지역화폐 충전", compares: "현재 잔액 · 예정 결제 · 충전 혜택 · 월 한도", asks: ["이번 주 예정 결제에 맞춰 지역화폐 충전해줘"] },
 ];
 // AI 판단 근거: 비교한 항목 전부 → 고른 것과 이유 → 적용된 위임과 한도. 점수는 규칙(코드)이 매긴다.
+const JUDGE_ROWS = 5; // 판단 근거는 상위 5개까지만(고른 것이 5위 밖이면 그것도)
 function ComparisonCard({ c }: { c: Comparison }) {
   return (
     <div className="judge">
       <div className="judge-head"><b>AI 판단 근거</b><span>{c.title}</span></div>
       <div className="judge-criteria">{c.criteria.map((x) => <span key={x}>{x}</span>)}</div>
       <div className="judge-rows">
-        {c.rows.map((r, i) => (
+        {c.rows.map((r, i) => ({ r, i })).filter(({ i }) => i < JUDGE_ROWS || i === c.pick).map(({ r, i }) => (
           <div key={i} className={`judge-row ${i === c.pick ? "picked" : ""} ${r.note ? "dim" : ""}`}>
             <div className="stack"><b>{i === c.pick ? "✓ " : ""}{r.label}</b><small>{c.columns.map((col, k) => `${col} ${r.cells[k]}`).join(" · ")}</small></div>
-            <span className="judge-score">{r.score !== undefined ? r.score : r.note ?? ""}</span>
+            <span className="judge-score">{r.note ?? (r.score !== undefined ? `${i + 1}위` : "")}</span>
           </div>
         ))}
+        {c.rows.length > JUDGE_ROWS && <p className="judge-meta" style={{ margin: "2px 0 0" }}>외 {c.rows.length - JUDGE_ROWS}개는 순위가 낮아 생략</p>}
       </div>
       <p className="judge-reason">{c.reason}</p>
-      {c.weights && <p className="judge-meta">점수 = {c.weights} (규칙으로 계산)</p>}
+      {c.weights && <p className="judge-meta">순위 기준: {c.weights} (규칙으로 계산)</p>}
       {c.inputs && <p className="judge-meta">{c.inputs}</p>}
       {c.basis && <p className="judge-basis">{c.basis}</p>}
     </div>
@@ -247,9 +249,8 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
               {x.res?.question && i === log.length - 1 && (() => { // 되물음에 답하는 선택 버튼. 에이전트는 이전 대화를 기억하지 않으므로 원래 요청에 선택을 붙여 보낸다
                 const opts = optionsOf(x.res.message);
                 if (opts.length === 0 && x.res.comparison) opts.push(...x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => r.label)); // 번호 목록이 없으면 판단 근거의 상위 항목으로
-                return <div className="bubble-actions">{opts.length > 0
-                  ? opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)
-                  : TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.title}</button>)}</div>;
+                // 선택지가 없으면 버튼을 만들지 않는다(다른 일을 시키는 버튼이 답처럼 보이면 엉뚱한 결제가 난다). 직접 입력으로 답한다.
+                return opts.length > 0 ? <div className="bubble-actions">{opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)}</div> : null;
               })()}
             </div>
           </div>

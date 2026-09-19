@@ -36,7 +36,8 @@ export class AgentRun {
   private env: Env;
   readonly runId = crypto.randomUUID();
   question: string | null = null; // ask_user가 불리면 실행을 멈추고 사용자에게 묻는다
-  comparison: Comparison | null = null; // 판단 근거 카드(결정론적 규칙으로 계산. compare.ts)
+  comparison: Comparison | null = null;
+  allowPayment = true; // false면 request_payment가 결제 요청을 보내지 않는다(사용자가 결제하라고 하지 않은 요청. agent.ts paymentAsked) // 판단 근거 카드(결정론적 규칙으로 계산. compare.ts)
   constructor(env: Env) { this.env = env; }
 
   private now = () => (this.env.clock ?? (() => nowKst()))();
@@ -92,6 +93,7 @@ export class AgentRun {
     const args = { mandateId, cartId };
     const cart = this.carts.get(cartId);
     if (!cart) return this.record("request_payment", args, { error: "이 실행에서 받은 견적이 아니다" });
+    if (!this.allowPayment) return this.record("request_payment", args, { decision: "NOT_REQUESTED", note: "사용자가 결제하라고 하지 않았다(예: '먹고 싶어'). 결제하지 말고 후보 최대 3개를 '1. 가게 메뉴 (합계 · 도착시간)' 번호 목록으로 보여 주고 ask_user로 고르게 하라." });
     const idempotencyKey = sha256(`${this.runId}:${cartId}`).slice(0, 32); // 같은 실행·같은 견적의 재시도는 같은 키
     const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace });
     const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUpReasons?: string[]; error?: string };
