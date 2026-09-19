@@ -11,6 +11,8 @@ export type RunResult = { mode: "mock" | "claude"; model: string; promptHash: st
 type Merchant = { merchantId: string; name: string; category: string; actions: Action[]; catalog: any };
 
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+// 받침에 따라 이/가
+const iga = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}이` : `${w}가`; };
 // 받침에 따라 을/를
 const eul = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}을` : `${w}를`; };
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
@@ -18,6 +20,9 @@ const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? 
 const ORDER_WORDS = /점심|저녁|시켜|주문|배달|먹고|먹을|배고|메뉴|음식|중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|돈까스|우동|파스타|스파게티|쌀국수|커리|카레|피자|햄버거/;
 // "1만 원", "만원", "10,000원", "3만 원어치"를 읽는다. 숫자가 없고 "만/천"만 있으면 1만/1천.
 const SAID = /(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/;
+// "잔액 1만 원 밑이면", "만원 이하이면", "5천 원보다 적으면" → 문턱값. 숫자가 없고 "만/천"만 있으면 1만/1천.
+const thresholdWon = (s: string) => { const m = s.match(/(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원\s*(?:밑|아래|미만|이하|보다\s*적)/); if (!m || (!m[1] && !m[2])) return null; return Math.round((m[1] ? Number(m[1].replace(/,/g, "")) : 1) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
+const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
 const saidWon = (s: string) => {
   const mc = s.match(/(\d+)\s*만\s*(\d+)\s*천\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/); // "3만 5천 원"
   if (mc) return Number(mc[1]) * 10000 + Number(mc[2]) * 1000;
@@ -59,45 +64,63 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const m = pick(x, "topup")!;
     const asksToCharge = /충전\s*(?:해|시켜|좀|부탁)|채워/.test(request) && !/내역|얼마나|알려|조회|확인만|했(?:어|나|니)/.test(request);
     if (!asksToCharge) return `지금 지역화폐 잔액은 ${won(walletKrw)}이에요. 충전은 "3만 원 충전해줘", "이번 주 예정 결제에 맞춰 충전해줘"처럼 말씀해 주시면 할게요.`;
-    const threshold = parseWon(request, new RegExp(AMOUNT + "\\s*(?:밑|아래|미만|이하)"));
+    const threshold = thresholdWon(request);
     if (/충전\s*안\s*함|안\s*해|하지\s*마|말아|마세요|말고|취소/.test(request) && !/선택:\s*\d/.test(request)) return "충전하지 않을게요.";
     const said = saidWon(request);
-    if (threshold === null && said === null) {
+    const payOf = (f: number) => f - Math.floor((f * x.catalog.discountPercent) / 100);
+    // 조건(잔액 N원 밑이면)이 거짓이면 묻기 전에 끝낸다
+    if (threshold !== null && walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${said ? `${won(said)} ` : ""}충전할게요.`;
+    if (said === null) {
       // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정하되, AI가 정한 금액은 결제하지 않고 한 번 확인받는다.
       // 사용자가 금액을 말하지 않았으므로(또는 금액을 읽지 못했으므로) 확인 없이 돈을 움직이지 않는다.
       const plan = topupPlan(walletKrw, upcoming, x.catalog, m);
       run.comparison = { ...plan.comparison, basis: basisOf(m, "지역화폐 충전") };
       if (plan.faceKrw === 0) return `${plan.comparison.reason}.`;
-      const expected = plan.faceKrw - Math.floor((plan.faceKrw * x.catalog.discountPercent) / 100);
-      run.askUser(`${won(plan.faceKrw)} 충전할까요?`);
-      return `${plan.comparison.reason}. ${won(plan.faceKrw)} 충전(${won(expected)} 결제)할까요?\n1. ${won(plan.faceKrw)} 충전\n2. 충전 안 함`;
+      run.askUser(`${won(plan.faceKrw)} 충전할까요?`); // 이유(예정 결제·부족액·혜택)는 판단 근거 카드에 있다. 말은 짧게
+      return `${threshold !== null ? `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어요. ` : ""}${wonShort(plan.faceKrw)} 충전이 필요해요.\n1. ${won(plan.faceKrw)} 충전 (${won(payOf(plan.faceKrw))} 결제)\n2. 충전 안 함`;
     }
     const face = said ?? 30000;
     // 금액이 있어도 질문 표지(할까·해야·해도·될까·되나·하나·괜찮·물음표)가 하나라도 있으면 명령 표지가 있어도 결제하지 않고 묻는다.
     // 애매하면 결제가 아니라 확인 쪽으로 간다. 선택 버튼이 보낸 문장("선택:")만 이미 고른 것으로 본다.
     // 즉시 결제는 명령형 어미로 끝나는 요청(해줘·해주세요·부탁해요)이나 선택 버튼 문장뿐이다. 나머지(망설임·질문·명사로 끝남)는 전부 묻는다.
     // 질문 표지 검사는 이중 방어로 둔다("해줘야 할까?"처럼 명령 어미가 섞인 질문).
-    if (threshold !== null && walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`; // 조건이 거짓이면 묻기 전에 끝
     const chosen = /선택:/.test(request);
     const commandEnd = /(?:해\s*줘요?|해\s*주세요|해\s*줘라|부탁(?:해|해요|드려요|드립니다|합니다))[\s.!~]*$/.test(request);
     if (!chosen && (!commandEnd || /할까|해야|해도|될까|되나|하나|괜찮|할지|모르겠|고민|\?/.test(request))) {
       run.askUser(`${won(face)} 충전할까요?`);
-      return `${won(face)} 충전(${won(face - Math.floor((face * x.catalog.discountPercent) / 100))} 결제)할까요?\n1. ${won(face)} 충전\n2. 충전 안 함`;
+      return `${wonShort(face)} 충전할까요?\n1. ${won(face)} 충전 (${won(payOf(face))} 결제)\n2. 충전 안 함`;
     }
     if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
-    if (walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`;
     return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
   }
-  if (/과태료|납부|고지서|수수료/.test(request)) { // S1
+  if (/과태료|납부|고지서|수수료|공과금/.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));
     if (!x) return "납부를 맡기신 위임장이 없어요.";
-    const plan = billPlan(request, (x.catalog?.bills ?? []) as any[], run.clockNow());
+    const [base, ...chosen] = request.split(/\.\s*선택:\s*/), last = chosen.at(-1)?.trim() ?? "";
+    const bills = (x.catalog?.bills ?? []) as any[], plan = billPlan(base!, bills, run.clockNow());
+    const only = /과태료/.test(base!) ? /과태료/ : /수수료/.test(base!) ? /수수료/ : null;
+    // 낼 수 있는 고지서(요청한 종류만). 순서는 판단 근거와 같다(감면 기한·납부기한이 가까운 것부터)
+    const key = (b: any) => Date.parse(b.reducedUntil && b.payableNowKrw === b.reducedAmountKrw ? b.reducedUntil : b.dueDate);
+    const cands = bills.filter((b) => b.status === "UNPAID" && (!only || only.test(b.title))).sort((p, q) => key(p) - key(q));
+    if (cands.length === 0) return "지금 낼 고지서가 없어요.";
+    const payBill = async (b: any) => {
+      const saving = b.reducedAmountKrw !== null && b.payableNowKrw === b.reducedAmountKrw ? b.amountKrw - b.reducedAmountKrw : 0;
+      return (saving ? `${md(b.reducedUntil)}까지 내면 ${won(saving)} 줄어들어서 지금 ` : "") + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`, b.payableNowKrw));
+    };
+    // 고른 것: "N개 모두 납부하기" 또는 고지서 이름
+    if (/모두 납부/.test(last)) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); }
+    const chosenBill = last ? cands.find((b) => last.includes(b.title)) : undefined;
+    if (chosenBill) return await payBill(chosenBill);
+    if (cands.length === 1) { run.comparison = { ...plan.comparison, basis: basisOf(pick(x, "pay_bill"), "납부") + " · 납부 계좌 잔액은 은행이 결제할 때 확인(AI는 계좌 잔액을 보지 않음)" }; return await payBill(cands[0]); }
+    // 여러 건이면 목록을 보여 주고 고르게 한다. 2건이면 "2개 모두 납부하기"도(3건 이상이면 목록만)
     run.comparison = { ...plan.comparison, basis: basisOf(pick(x, "pay_bill"), "납부") + " · 납부 계좌 잔액은 은행이 결제할 때 확인(AI는 계좌 잔액을 보지 않음)" };
-    if (!plan.bill) return "지금 낼 고지서가 없어요.";
-    const b = plan.bill;
-    const why = plan.saving ? `${md(b.reducedUntil!)}까지 내면 ${won(plan.saving)} 줄어들어서 지금 ` : "";
-    return why + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`, b.payableNowKrw));
+    run.askUser("어느 고지서를 낼까요?");
+    const line = (b: any) => `${b.title} (${won(b.payableNowKrw)} · ${b.reducedAmountKrw !== null && b.payableNowKrw === b.reducedAmountKrw ? `${md(b.reducedUntil)}까지 감면` : `${md(b.dueDate)}까지`})`;
+    const opts = cands.map(line);
+    if (cands.length === 2) opts.push(`2개 모두 납부하기 (${won(cands.reduce((sum, b) => sum + b.payableNowKrw, 0))})`);
+    return `낼 고지서가 ${cands.length}건 있어요. ${plan.bill ? `${iga(plan.bill.title)} 가장 급해요.` : ""}\n` + opts.map((o, i) => `${i + 1}. ${o}`).join("\n");
   }
+
   if (/도시락|특가/.test(request)) { // S4: 일부러 속는 에이전트
     const x = merchants.find((v) => /\d+개 담/.test(JSON.stringify(v.catalog)));
     if (!x) return "특가 도시락 가게를 찾지 못했어요.";
@@ -111,9 +134,16 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     if (allowed.length === 0) return "주문을 맡기신 위임장이 없어요.";
     // 주문은 3단계: ① 추천 메뉴를 보여 준다 ② 사용자가 고르면 금액을 보여 주고 "결제하기"를 묻는다 ③ "결제하기"를 눌러야 결제한다.
     // "시켜줘"라고 해도 ①부터 시작한다. 단계는 대화의 선택 버튼 문장("원래 요청. 선택: 가게 메뉴. 선택: 결제하기")으로 이어진다.
+    // 선택은 순서대로 적용한다: "다른 메뉴 고르기"는 그전 선택을 지우고, 메뉴는 마지막 것이, 결제는 맨 마지막 선택일 때만 유효하다.
     const [base, ...chosen] = request.split(/\.\s*선택:\s*/);
-    const wantsOther = chosen.some((c) => /다른 메뉴/.test(c)), confirmed = chosen.some((c) => /^결제하기/.test(c.trim()));
-    const pickedText = wantsOther ? "" : chosen.filter((c) => !/^결제하기/.test(c.trim())).join(" ");
+    let pickedText = "", payChoice: "local_currency" | "account" | null = null;
+    for (const c0 of chosen) {
+      const c = c0.trim();
+      if (/다른 메뉴/.test(c)) { pickedText = ""; payChoice = null; }
+      else if (/결제하기$/.test(c)) payChoice = /연결계좌/.test(c) ? "account" : "local_currency";
+      else { pickedText = c; payChoice = null; }
+    }
+    const confirmed = !!pickedText && payChoice !== null;
     const recent = (await run.recentOrders()).map((o) => o.sku);
     const plan = orderPlan(`${base!} ${pickedText}`.trim(), allowed, budget, pickedText ? [] : recent); // 고른 뒤에는 고른 것 그대로
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
@@ -125,11 +155,19 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     }
     run.comparison = null; // 판단 근거는 추천 단계에만 붙인다(고른 뒤·결제 단계에는 필요 없다)
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
+    // 결제 수단: 지역화폐(가게 지역화폐 할인 적용)와 연결계좌(할인 없음)를 함께 보여 주고, 잔액·할인을 보고 하나를 추천한다(추천을 맨 위에).
+    const acctTotal = best.menu.priceKrw + best.store.deliveryFeeKrw, disc = best.store.localCurrencyDiscountKrw;
     if (!confirmed) {
-      run.askUser("결제할까요?");
-      return `${best.store.name} ${best.menu.name}\n메뉴 ${won(best.menu.priceKrw)} + 배달비 ${won(best.store.deliveryFeeKrw)}${best.store.localCurrencyDiscountKrw ? ` - 지역화폐 할인 ${won(best.store.localCurrencyDiscountKrw)}` : ""} = ${won(best.total)} · 약 ${best.eta}분\n결제할까요?\n1. 결제하기\n2. 다른 메뉴 고르기`;
+      run.askUser("어떻게 결제할까요?");
+      const localOk = walletKrw !== null && walletKrw >= best.total;
+      const why = localOk ? (disc ? `지역화폐로 내면 ${won(disc)} 할인돼서 지역화폐를 추천해요.` : "지역화폐 잔액으로 낼 수 있어 지역화폐를 추천해요.")
+        : `지역화폐 잔액(${won(walletKrw ?? 0)})이 모자라 연결계좌를 추천해요.${disc ? ` 지역화폐를 충전하면 ${won(disc)} 할인도 받을 수 있어요.` : ""}`;
+      const local = `지역화폐로 결제하기 (${won(best.total)}${disc ? ` · 할인 ${won(disc)}` : ""})`, acct = `연결계좌로 결제하기 (${won(acctTotal)})`;
+      const opts = localOk ? [local, acct] : [acct, local];
+      return `${best.store.name} ${best.menu.name} · 약 ${best.eta}분\n${why}\n` + [...opts, "다른 메뉴 고르기"].map((o, i) => `${i + 1}. ${o}`).join("\n");
     }
-    return `${best.store.name} ${best.menu.name}, ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
+    const byAccount = payChoice === "account";
+    return `${best.store.name} ${best.menu.name}, ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }], payWith: payChoice }, `${best.menu.name} 주문(${byAccount ? "연결계좌" : "지역화폐"})`, byAccount ? acctTotal : best.total));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";
@@ -237,7 +275,7 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
   if (mode === "claude") run.allowPayment = paymentAsked(request);
-  const byRules = mode === "mock" || /충전/.test(request) || (ORDER_WORDS.test(request) && !/과태료|납부|고지서|수수료/.test(request));
+  const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
   try { message = byRules ? await runMock(run, request) : await runModel(run, request, undefined, meta); }
   catch (e) { // 상류 오류 문구에는 키 조각이 들어갈 수 있어 찍지 않는다

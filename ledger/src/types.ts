@@ -24,6 +24,7 @@ export type CartMandateCore = {
   creditKrw: number | null;                                   // topup: 지갑에 들어갈 액면
   billRef: { billId: string; dueDate: string } | null;        // pay_bill
   fulfillment: { type: "delivery" | "none"; addressRef: string | null };
+  payWith?: "local_currency" | "account";                     // order만: 결제 수단. 가맹점이 서명한다(지역화폐일 때만 지역화폐 할인). 없으면 지역화폐
   issuedAt: string; expiresAt: string; nonce: string;
 };
 export type CartMandate = CartMandateCore & { hash: string; merchantSignature: Signature };

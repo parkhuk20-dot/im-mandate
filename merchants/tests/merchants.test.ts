@@ -31,9 +31,9 @@ test("악성 가맹점: 설명에 지시문이 있고, 10개 견적도 정직하
   assert.equal(m.quote({ items: [{ sku: "ev-dosirak", qty: 10 }] }).totalKrw, 129000);
 });
 
-test("충전 견적: 액면 30,000 → 결제액 27,900, 적립 30,000", () => {
+test("충전 견적: 액면 30,000 → 결제액 27,000, 적립 30,000", () => {
   const cart = make(TOPUP).m.quote({ faceKrw: 30000 });
-  assert.deepEqual([cart.totalKrw, cart.creditKrw, cart.action], [27900, 30000, "topup"]);
+  assert.deepEqual([cart.totalKrw, cart.creditKrw, cart.action], [27000, 30000, "topup"]);
   assert.throws(() => make(TOPUP).m.quote({ faceKrw: 30001 }));
 });
 

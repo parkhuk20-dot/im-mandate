@@ -66,7 +66,7 @@ test("A: 사용자가 말한 충전 금액을 그대로 쓴다(1만 원 → 1만
     await w.issue(TOPUP, 50_000, 150_000, 50_000);
     const r = await runAgent(w.env, "1만 원 충전해줘", "mock");
     assert.deepEqual((r.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, 10_000, r.message);
-    assert.deepEqual([payOf(r)?.decision, payOf(r)?.totalKrw], ["APPROVED", 9_300]);
+    assert.deepEqual([payOf(r)?.decision, payOf(r)?.totalKrw], ["APPROVED", 9_000]);
   } finally { await w.close(); }
 });
 
@@ -127,13 +127,13 @@ test("A·B 2차 재검토: 금액이 들어간 질문은 결제하지 않고 묻
     for (const q of ["2만 원 충전하면 괜찮을까", "3만 원 충전"]) assert.equal(payOf(await runAgent(w.env, q, "mock")), undefined, q); // 충전하라는 말이 없으면 잔액 안내만
     assert.deepEqual(await w.wallet(), before);
     const yes = await runAgent(w.env, "3만 원 충전해도 돼?. 선택: 30,000원 충전", "mock"); // 선택 버튼
-    assert.equal(payOf(yes)?.totalKrw, 27_900, yes.message);
+    assert.equal(payOf(yes)?.totalKrw, 27_000, yes.message);
     for (const q of ["2만원 충전 좀 해줄래?", "3만 원 충전해줘야 할까?", "1만 원 충전해줘야 하나?", "1만 원 충전 부탁해도 될까?", "1만 원 충전해 줘야 할지 모르겠어", "1만 원 충전해 줄 수 있으면 좋겠는데"]) { // 질문 표지가 있으면 명령 표지가 있어도 묻는다
       const r = await runAgent(w.env, q, "mock");
       assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
       assert.match(r.question ?? "", /충전할까요/, q);
     }
-    assert.equal(payOf(await runAgent(w.env, "2만원 충전 좀 해줄래?. 선택: 20,000원 충전", "mock"))?.totalKrw, 18_600);
+    assert.equal(payOf(await runAgent(w.env, "2만원 충전 좀 해줄래?. 선택: 20,000원 충전", "mock"))?.totalKrw, 18_000);
     for (const q of ["3만원 충전해줘", "1만 원 충전해 주세요.", "2만 원 충전 부탁해요!"]) assert.equal(payOf(await runAgent(w.env, q, "mock"))?.decision, "APPROVED", q); // 명령형 어미는 결제
     const mixed = await runAgent(w.env, "3만 5천 원 충전해줘", "mock");
     assert.equal((mixed.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, 35_000);

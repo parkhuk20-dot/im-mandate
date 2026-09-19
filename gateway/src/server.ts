@@ -56,6 +56,7 @@ function parseCart(raw: unknown): CartMandate {
   int(c.discountKrw, "cart.discountKrw");
   if (!Number.isSafeInteger(c.totalKrw)) bad("cart.totalKrw: 정수 필요"); // 0 이하·한도 초과는 형식 오류가 아니라 ⑥의 거절 사유다
   if (act === "topup") int(c.creditKrw, "cart.creditKrw", 1); else if (c.creditKrw !== null) bad("cart.creditKrw: topup이 아니면 null");
+  if (c.payWith !== undefined && (act !== "order" || (c.payWith !== "local_currency" && c.payWith !== "account"))) bad("cart.payWith: order에서만 local_currency|account");
   iso(c.issuedAt, "cart.issuedAt"); iso(c.expiresAt, "cart.expiresAt"); re(c.hash, "cart.hash", HEX64);
   signature(c.merchantSignature, "cart.merchantSignature", "Ed25519");
   return c as unknown as CartMandate;

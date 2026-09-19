@@ -178,16 +178,16 @@ const CHAT_KEY = "im-mandate-chat";
 // 입력칸 위 세 가지 일. 누르면 AI가 무엇을 보고 판단하는지 알려 주고, 사용자가 조건을 적으면 그 일로 이어 붙여 보낸다.
 const COMMAND_END = /(해\s*줘|내\s*줘|시켜\s*줘|주세요|부탁해요?)[\s.!~]*$/;
 const TOPICS = [
-  { key: "order", title: "배달 주문",
-    examples: ["2만 원 안에서 빨리 오는 중식", "2만 원 안에서 점심", "빨리 오는 걸로 저녁", "파스타 먹고 싶어", "쌀국수 먹고 싶어", "짬뽕 먹고 싶어", "1만 원 안에서 싸게", "커리 먹고 싶어",
-      "돈까스로 점심", "칼국수 한 그릇", "중식으로 빨리", "2만 원 안에서 일식", "양식으로 저녁", "우동 먹고 싶어", "한식으로 점심"],
-    guide: "배달 주문을 도와드릴게요. 가격·배달비·도착시간·할인·원하는 음식을 적어 주시면 비교해서 추천해 드려요.\n예: 2만 원 안에서 / 빨리 오는 걸로 / 중식이나 파스타",
-    wrap: (t: string) => (COMMAND_END.test(t) ? t : `${t} 시켜줘`) },
   { key: "bill", title: "과태료·수수료 납부",
     examples: ["이번 달 과태료 기한 안에", "감면 기한 지나기 전에 과태료", "주정차 과태료", "증명서 수수료", "밀린 고지서 먼저", "기한 가까운 고지서", "과태료 감면받을 수 있게", "수수료 고지서",
       "이번 주 안에 낼 고지서", "가장 급한 고지서", "과태료 싸게 낼 수 있을 때", "발급 수수료", "감경 기한 안에 과태료", "고지서 중 급한 것", "주차 위반 과태료"],
     guide: "납부를 도와드릴게요. 납부기한·감면 여부·금액·잔액을 보고 무엇을 먼저 낼지 알려 드려요. 어떤 고지서를 낼지 적어 주세요.\n예: 이번 달 과태료 / 증명서 수수료",
     wrap: (t: string) => `${/과태료|수수료|고지서|납부|공과금/.test(t) ? t : `${t} 고지서`}${COMMAND_END.test(t) ? "" : " 내줘"}` },
+  { key: "order", title: "배달 주문",
+    examples: ["2만 원 안에서 빨리 오는 중식", "2만 원 안에서 점심", "빨리 오는 걸로 저녁", "파스타 먹고 싶어", "쌀국수 먹고 싶어", "짬뽕 먹고 싶어", "1만 원 안에서 싸게", "커리 먹고 싶어",
+      "돈까스로 점심", "칼국수 한 그릇", "중식으로 빨리", "2만 원 안에서 일식", "양식으로 저녁", "우동 먹고 싶어", "한식으로 점심"],
+    guide: "배달 주문을 도와드릴게요. 가격·배달비·도착시간·할인·원하는 음식을 적어 주시면 비교해서 추천해 드려요.\n예: 2만 원 안에서 / 빨리 오는 걸로 / 중식이나 파스타",
+    wrap: (t: string) => (COMMAND_END.test(t) ? t : `${t} 시켜줘`) },
   { key: "topup", title: "지역화폐 충전",
     examples: ["이번 주 예정 결제에 맞춰서", "모자라지 않게 알아서", "3만 원", "혜택 받을 수 있게", "월 한도 안에서 필요한 만큼", "잔액 1만 원 밑이면 3만 원", "다음 주 결제까지 버틸 만큼", "2만 원",
       "4만 원", "정기결제 나가기 전에 미리", "부족한 만큼만", "1만 원어치", "잔액 2만 원 밑이면 5만 원", "헬스장 회비 나가기 전에", "5만 원"],
@@ -269,8 +269,8 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
                 if (x.res.question && opts.length === 0 && x.res.comparison) opts = x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => ({ label: r.label, meta: r.cells[0] ?? "" }));
                 const text = opts.length ? x.res.message.split("\n").filter((l) => !/^\s*\d+[.)]\s+/.test(l)).join("\n").trim() : x.res.message;
                 const live = i === log.length - 1;
-                return <>{text}{opts.length > 0 && <div className="pick-list">{opts.map((o) => (
-                  <button key={o.label} className={`pick ${o.label === "결제하기" ? "primary" : ""}`} disabled={busy || !live} onClick={() => send(`${x.req ?? x.me}. 선택: ${o.label}`, undefined, o.label)}>
+                return <>{text}{opts.length > 0 && <div className="pick-list">{opts.map((o, oi) => (
+                  <button key={o.label} className={`pick ${oi === 0 && /결제하기$/.test(o.label) ? "primary" : ""}`} disabled={busy || !live} onClick={() => send(`${x.req ?? x.me}. 선택: ${o.label}`, undefined, o.label)}>
                     <b>{o.label}</b>{o.meta && <small>{o.meta}</small>}</button>))}</div>}</>;
               })()}
               {x.res?.comparison && <details className="judge-fold"><summary>판단 근거 보기</summary><ComparisonCard c={x.res.comparison} /></details>}

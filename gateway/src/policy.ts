@@ -20,7 +20,8 @@ const kst = (iso: string) => new Date(Date.parse(iso) + 9 * 3600e3).toISOString(
 export const MAX_TOPUP_DISCOUNT_PERCENT = 20;
 export const creditOk = (c: Pick<CartMandateCore, "action" | "totalKrw" | "creditKrw">) =>
   c.action !== "topup" ? c.creditKrw === null : Number.isSafeInteger(c.creditKrw) && c.creditKrw! >= c.totalKrw && c.creditKrw! * (100 - MAX_TOPUP_DISCOUNT_PERCENT) <= c.totalKrw * 100;
-export const fundingOf = (action: Action): FundingSource => (action === "order" ? "wallet" : "account"); // topup·pay_bill은 연결계좌
+// 자금원: 주문은 가맹점이 서명한 결제 수단(payWith)을 따른다(기본 지역화폐). 충전·납부는 연결계좌.
+export const fundingOf = (action: Action, payWith?: CartMandateCore["payWith"]): FundingSource => (action === "order" && payWith !== "account" ? "wallet" : "account");
 
 export function inScope(m: IntentMandateCore, merchant: MerchantEntry, action: Action): "MERCHANT_NOT_ALLOWED" | "ACTION_NOT_ALLOWED" | null {
   if (!m.scope.merchantIds.includes(merchant.merchantId) && !m.scope.categories.includes(merchant.category)) return "MERCHANT_NOT_ALLOWED";
@@ -39,7 +40,7 @@ export function stepUpReasonsOf(m: IntentMandateCore, merchantId: string, totalK
 
 export function evaluate(i: PolicyInput): Verdict {
   const { mandate: m, cart: c, merchant } = i, t = Date.parse(i.now), total = c.totalKrw;
-  const fundingSource = fundingOf(c.action), monthKey = kst(i.now).slice(0, 7);
+  const fundingSource = fundingOf(c.action, c.payWith), monthKey = kst(i.now).slice(0, 7);
   const steps: (() => string | null)[] = [
     /* 0 */ () => (i.agentId === m.agentId ? null : "AGENT_MISMATCH"),
     /* ① */ () => (i.mandateSigOk ? null : "MANDATE_SIGNATURE_INVALID"),

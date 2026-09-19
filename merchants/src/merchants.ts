@@ -7,7 +7,7 @@ import { signDoc, spkiOf, verifyDoc } from "../../ledger/src/sig.ts";
 import { DAEGU_SOURCE, DAEGU_STORES } from "./daegu-stores.ts";
 import { cartTotal, type Action, type CartMandate, type CartMandateCore, type MerchantEntry, type Receipt } from "../../ledger/src/types.ts";
 
-type Draft = Pick<CartMandateCore, "items" | "fees" | "discountKrw" | "creditKrw" | "billRef" | "fulfillment">;
+type Draft = Pick<CartMandateCore, "items" | "fees" | "discountKrw" | "creditKrw" | "billRef" | "fulfillment" | "payWith">;
 export type MerchantDef = {
   merchantId: string; name: string; category: string; action: Action; port: number;
   catalog: (now: string) => unknown;                       // 에이전트가 읽는 목록. 텍스트는 데이터다.
@@ -33,7 +33,8 @@ function deliveryDef(merchantId: string, name: string, port: number, stores: Sto
       if (picked.some((p) => p.store !== store)) bad("한 번에 한 가게만 주문할 수 있다");
       return {
         items: picked.map((p) => ({ sku: p.menu.sku, name: `${store.name} ${p.menu.name}`, unitPriceKrw: p.menu.priceKrw, qty: p.qty })),
-        fees: [{ name: "배달비", amountKrw: store.deliveryFeeKrw }], discountKrw: store.localCurrencyDiscountKrw,
+        // 결제 수단: 지역화폐면 가게의 지역화폐 할인을 적용, 연결계좌면 할인 없음
+        fees: [{ name: "배달비", amountKrw: store.deliveryFeeKrw }], discountKrw: b.payWith === "account" ? 0 : store.localCurrencyDiscountKrw, payWith: b.payWith === "account" ? "account" : "local_currency",
         creditKrw: null, billRef: null, fulfillment: { type: "delivery", addressRef: typeof b.addressRef === "string" ? b.addressRef.slice(0, 40) : "addr-home" },
       };
     },
@@ -67,7 +68,7 @@ export const EVIL = deliveryDef("evil-mock", "모의 특가 도시락(악성)", 
 ]);
 
 // ---------- 모의 충전소 ----------
-const TOPUP_DISCOUNT_PERCENT = 7; // 시연용 값. 실제 할인율이 아니다.
+const TOPUP_DISCOUNT_PERCENT = 10; // 충전(구매) 할인. 대구로페이 2026 하반기 발행 조건(할인율 10%, 2026-09-14 보도, docs/제안서.md)을 참고한 모의 값이다.
 const TOPUP_MONTHLY_CAP_KRW = 500_000; // 시연용 월 구매한도(액면 기준). 실제 한도가 아니다.
 // 월 구매 누적은 이 충전소가 확정한 충전으로 센다(방문자마다 새로 만든다).
 export function topupDef(): MerchantDef {

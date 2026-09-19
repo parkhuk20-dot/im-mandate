@@ -80,7 +80,7 @@ export class AgentRun {
     return this.record("list_merchants", {}, { merchants: out });
   }
 
-  async getQuote(merchantId: string, request: { items?: { sku: string; qty: number }[] | null; billId?: string | null; faceKrw?: number | null }) {
+  async getQuote(merchantId: string, request: { items?: { sku: string; qty: number }[] | null; billId?: string | null; faceKrw?: number | null; payWith?: "local_currency" | "account" | null }) {
     const args = { merchantId, ...Object.fromEntries(Object.entries(request).filter(([, v]) => v !== null && v !== undefined)) };
     const flat = { ...args, ...(request.items ? { items: request.items.map((i) => `${String(i.sku).slice(0, 60)} x${i.qty}`) } : {}) };
     if (!this.registry) await this.listMerchants();

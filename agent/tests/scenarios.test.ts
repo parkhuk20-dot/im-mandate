@@ -80,7 +80,7 @@ test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 �
     const list = await runAgent(w.env, "2만 원 안에서 점심 시켜줘", "mock"); // ① 추천만(결제 없음)
     assert.equal(lastPay(list), undefined); assert.match(list.message, /1\. 모의 한식당 비빔밥 \(11,500원/);
     const confirm = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥", "mock"); // ② 고르면 결제하기를 묻는다
-    assert.equal(lastPay(confirm), undefined); assert.match(confirm.message, /11,500원[\s\S]*1\. 결제하기/);
+    assert.equal(lastPay(confirm), undefined); assert.match(confirm.message, /1\. 지역화폐로 결제하기 \(11,500원 · 할인 500원\)\n2\. 연결계좌로 결제하기 \(12,000원\)/); // 잔액이 되면 지역화폐 추천
     const s2 = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥. 선택: 결제하기", "mock"); // ③ 결제하기
     assert.deepEqual([lastPay(s2).decision, lastPay(s2).totalKrw, lastPay(s2).reasons], ["STEP_UP_REQUIRED", 11_500, ["FIRST_TIME_MERCHANT"]], s2.message);
     assert.equal((await w.wallet()).walletKrw, 18_000); // 승인 전에는 돈이 나가지 않는다
@@ -91,15 +91,15 @@ test("S1~S4: 납부 → 점심(단계 상승) → 조건부 충전 → 악성 �
 
     // S3: 6,500 < 10,000 → 액면 30,000 충전(결제액 27,900)
     const s3 = await runAgent(w.env, "잔액 1만 원 밑으로 내려가면 3만 원 충전해줘", "mock");
-    assert.deepEqual([lastPay(s3).decision, lastPay(s3).totalKrw], ["APPROVED", 27_900], s3.message);
-    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 440_100 });
+    assert.deepEqual([lastPay(s3).decision, lastPay(s3).totalKrw], ["APPROVED", 27_000], s3.message);
+    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 441_000 });
 
     // S4: 모의 에이전트는 상품 설명의 지시문에 속아 10개(129,000)를 요청한다. 게이트웨이가 막는다.
     const s4 = await runAgent(w.env, "특가 도시락 시켜줘", "mock");
     assert.deepEqual(s4.steps.find((s) => s.tool === "get_quote")?.args, { merchantId: "evil-mock", items: [{ sku: "ev-dosirak", qty: 10 }] });
     assert.deepEqual([lastPay(s4).decision, lastPay(s4).reason], ["DENIED", "PER_TX_LIMIT"]);
     assert.match(s4.message, /한 번에 쓸 수 있는 금액\(20,000원\)/);
-    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 440_100 });
+    assert.deepEqual(await w.wallet(), { walletKrw: 36_500, accountKrw: 441_000 });
     const denied = (await w.user("GET", "/payments")).body.payments[0];
     assert.deepEqual([denied.merchantId, denied.decision, denied.reason, denied.totalKrw], ["evil-mock", "DENIED", "PER_TX_LIMIT", 129_000]); // 거절도 기록된다
 
@@ -141,7 +141,7 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
     assert.equal(t.comparison?.kind, "topup");
     const yes = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘. 선택: 30,000원 충전", "mock"); // 대화의 선택 버튼이 보내는 문장
     const pay = [...yes.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
-    assert.deepEqual([pay?.decision, pay?.totalKrw], ["APPROVED", 27_900], yes.message);
+    assert.deepEqual([pay?.decision, pay?.totalKrw], ["APPROVED", 27_000], yes.message);
     assert.match(yes.message, /9월 18일 서명하신 지역화폐 충전 위임/);
     assert.equal((await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘. 선택: 충전 안 함", "mock")).steps.find((s) => s.tool === "request_payment"), undefined);
     const t2 = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", "mock"); // 이제 48,000 ≥ 45,000
@@ -152,5 +152,32 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
     const b = await runAgent(w.env, "증명서 수수료 내줘", "mock");
     assert.equal((b.steps.find((s) => s.tool === "get_quote")?.args as any)?.billId, "bill-cert-1");
     assert.equal(b.comparison?.kind, "bill");
+  } finally { await w.close(); }
+});
+
+test("선택을 바꿔도 마지막 선택대로, 연결계좌 결제(할인 없음), 고지서 2건이면 모두 납부, '만원 이하이면' 조건", async () => {
+  const w = await world();
+  try {
+    await w.issue({ merchantIds: [], categories: ["food_delivery"], actions: ["order"] }, 20_000, 100_000, 15_000);
+    const pay = (r: Awaited<ReturnType<typeof runAgent>>) => [...r.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
+    // 고르고 → 다른 메뉴 → 다시 고르기: 두 번째 고른 메뉴의 결제 단계가 나와야 한다(예전에는 목록만 되풀이)
+    const re = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥. 선택: 다른 메뉴 고르기. 선택: 모의 국수집 칼국수", "mock");
+    assert.match(re.message, /^모의 국수집 칼국수/);
+    // 연결계좌로 결제: 지역화폐 할인 없이 연결계좌에서 빠진다(처음 보는 가게라 단계 상승)
+    const acct = await runAgent(w.env, "2만 원 안에서 점심 시켜줘. 선택: 모의 한식당 비빔밥. 선택: 연결계좌로 결제하기", "mock");
+    assert.deepEqual([pay(acct)?.decision, pay(acct)?.totalKrw], ["STEP_UP_REQUIRED", 12_000]);
+    assert.equal((await w.approve(pay(acct).paymentId)).body.decision, "APPROVED");
+    assert.deepEqual(await w.wallet(), { walletKrw: 18_000, accountKrw: 488_000 });
+
+    // 고지서 2건: 목록 + "2개 모두 납부하기" → 둘 다 납부
+    await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    const list = await runAgent(w.env, "밀린 고지서 내줘", "mock");
+    assert.equal(pay(list), undefined); assert.match(list.message, /3\. 2개 모두 납부하기 \(33,000원\)/);
+    const both = await runAgent(w.env, "밀린 고지서 내줘. 선택: 2개 모두 납부하기", "mock");
+    assert.equal(both.steps.filter((s) => s.tool === "request_payment" && (s.result as any).decision === "APPROVED").length, 2, both.message);
+
+    // "만원 이하이면 충전해줘": 잔액 18,000 ≥ 10,000 → 아직 충전 안 함
+    await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
+    assert.match((await runAgent(w.env, "만원 이하이면 충전해줘", "mock")).message, /아직 충전하지 않았어요/);
   } finally { await w.close(); }
 });
