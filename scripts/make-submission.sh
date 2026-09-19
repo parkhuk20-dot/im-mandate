@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 REF="${1:-HEAD}"
-NAME="im-mandate-제출-$(date +%Y%m%d)"
+NAME="[후르트]iM_in_Charge"
 OUT="$(pwd)/../$NAME.zip"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
