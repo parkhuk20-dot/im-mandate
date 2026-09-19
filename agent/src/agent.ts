@@ -109,8 +109,15 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const plan = orderPlan(request, allowed, budget);
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
     if (!plan.best) { run.askUser("다른 메뉴로 고를까요?"); return `${plan.comparison.reason}. 아래에서 다른 메뉴를 고르시거나 예산을 다시 말씀해 주세요.`; }
+    // "먹고 싶어"처럼 주문하라는 말이 없으면 결제하지 않고 가게·메뉴 후보를 보여 준 뒤 고르게 한다. "시켜줘/주문해줘"나 선택 버튼 문장만 바로 주문한다.
+    const orderNow = /선택:/.test(request) || /(?:시켜\s*줘요?|시켜\s*주세요|주문해\s*줘요?|주문해\s*주세요|부탁(?:해|해요|드려요))[\s.!~]*$/.test(request);
+    if (!orderNow) {
+      run.askUser("어느 걸로 주문할까요?");
+      return `${plan.pref ? `${plan.pref} ` : ""}메뉴 ${plan.top.length}개를 찾았어요. 어느 걸로 주문할까요?\n` + plan.top.map((o, i) => `${i + 1}. ${o.store.name} ${o.menu.name} (${won(o.total)} · ${o.eta}분)`).join("\n");
+    }
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
-    return `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${eul(`${best.store.name} ${best.menu.name}`)} 골랐어요. ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
+    const lead = /선택:/.test(request) ? `고르신 ${best.store.name} ${best.menu.name}, ` : `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${eul(`${best.store.name} ${best.menu.name}`)} 골랐어요. `;
+    return lead + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";
@@ -130,7 +137,7 @@ export const SYSTEM_PROMPT = `너는 사용자가 은행 앱에서 맡긴 범위
 3. 비교가 필요하면 배달비·할인·감경액·기한을 모두 넣어 합계로 비교한다. 과태료처럼 기한에 따라 금액이 달라지면 지금 내는 것이 유리한지 본다.
 4. 조건부 요청(예: 잔액이 얼마 밑이면 충전)은 조건이 참일 때만 실행한다.
 5. 결제는 request_payment로만 한다. 금액을 바꾸거나 견적 없이 결제할 수 없다. 거절되면 같은 것을 다시 시도하지 말고 이유(plain)를 쉬운 말로 전한다. STEP_UP_REQUIRED면 사용자가 앱에서 직접 승인해야 한다고 알린다.
-6. 요청이 모호하면 ask_user로 한 번만 묻는다. 다만 음식 종류(예: 중식)나 조건(예: 빨리)만 말했으면 되묻지 말고, 그 조건에 맞는 것 중 합계가 가장 낮은 것(빨리면 도착이 가장 빠른 것)을 고른다.
+6. 요청이 모호하면 ask_user로 한 번만 묻는다. "파스타 먹고 싶어"처럼 주문하라는 말(시켜줘·주문해줘)이 없으면 결제하지 말고, 조건에 맞는 가게·메뉴 후보 최대 3개를 "1. 가게 메뉴 (합계 · 도착시간)" 형식의 번호 목록으로 보여 주고 ask_user로 고르게 한다. "시켜줘"면 되묻지 말고 조건에 맞는 것 중 합계가 가장 낮은 것(빨리면 도착이 가장 빠른 것)을 고른다.
 7. 일이 끝나면 도구를 더 부르지 말고, 사용자에게 할 말만 존댓말 두세 문장으로 쓴다(금액 포함). 앱의 말풍선에 그대로 표시되므로 마크다운 기호(**, #, -)와 이모지는 쓰지 않는다.`;
 export const PROMPT_HASH = sha256(SYSTEM_PROMPT);
 

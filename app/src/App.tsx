@@ -229,7 +229,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
           <div key={i} style={{ display: "contents" }}>
             <div className="bubble me">{x.me}</div>
             <div className="bubble agent">{x.res ? x.res.message : "조건을 비교하고 있어요…"}
-              {x.res?.comparison && <ComparisonCard c={x.res.comparison} />}
+              {x.res?.comparison && <details className="judge-fold"><summary>판단 근거 보기</summary><ComparisonCard c={x.res.comparison} /></details>}
               {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button></div>}
               {x.res && !noMandate(x.res.message) && /잔액.{0,25}(부족|모자라)/.test(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" disabled={busy} onClick={() => send(TEMPLATES.find((t) => t.key === "topup")!.ask)}>충전 요청하기</button></div>}
               {x.res?.pendingPaymentId && (() => { // 사용자 확인이 필요한 결제: 대화 안에서 바로 승인·거절

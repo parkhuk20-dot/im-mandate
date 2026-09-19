@@ -47,7 +47,8 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
   const fast = /빨리|급해|빠른|서둘/.test(request), cheap = /싸게|저렴|아껴/.test(request);
   const w = fast ? { price: 25, eta: 45, pref: 20, disc: 10 } : cheap ? { price: 65, eta: 5, pref: 20, disc: 10 } : { price: 50, eta: 20, pref: 20, disc: 10 };
   const all: OrderOption[] = merchants.flatMap((v) => ((v.catalog?.stores ?? []) as Store[]).flatMap((s) => s.menu.map((mn) => ({ merchantId: v.merchantId, store: s, menu: mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw, eta: s.etaMin ?? 40 }))));
-  const named = all.filter((o) => request.includes(o.menu.name)); // 메뉴 이름을 말했으면 그 메뉴가 선호
+  const named0 = all.filter((o) => request.includes(o.menu.name)); // 메뉴 이름을 말했으면 그 메뉴가 선호
+  const exact = named0.filter((o) => request.includes(o.store.name)), named = exact.length ? exact : named0; // 가게 이름까지 말했으면(선택 버튼) 그 가게의 그 메뉴
   // 음식 종류(중식·일식…)를 말했으면 그 업종, 요리 이름(초밥·짜장…)을 말했으면 그 요리(동의어 포함)만 선호로 본다
   const word = prefDef ? request.match(prefDef.re)![0] : null;
   const dish = word && !/^(중식|중국|중화|한식|일식|양식|세계요리|분식|베트남|인도|태국|면\s?요리|면류)$/.test(word) ? new RegExp(DISH_SYNONYMS.find((g) => g.test(word))?.source ?? word) : null;
@@ -74,7 +75,7 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     weights: `가격 ${w.price} · 도착 ${w.eta} · 선호 ${w.pref} · 할인 ${w.disc}${fast ? " (빨리)" : cheap ? " (저렴하게)" : ""}`,
     columns: ["합계", "배달비", "할인", "도착", "종류"], rows, pick: best ? scored.indexOf(best) : null, reason, inputs: (merchants.map((v) => v.catalog?.source).find(Boolean) as string | undefined) ?? null, basis: null,
   };
-  return { best: best?.o ?? null, comparison, pref: prefLabel };
+  return { best: best?.o ?? null, top: eligible.slice(0, 3).map((x) => x.o), comparison, pref: prefLabel };
 }
 
 // ---------- 과태료·공과금: 납부기한 + 감면 여부 + 금액 + 잔액 ----------

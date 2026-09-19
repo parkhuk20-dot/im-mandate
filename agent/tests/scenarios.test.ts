@@ -114,13 +114,17 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
     assert.equal(quoted(plain), "hs-bibim"); // 선호가 없으면 가격이 가장 크게 작용
     assert.equal(plain.comparison?.rows.length, 7); // 비교한 개수 = 표에 보인 개수
     assert.equal(plain.comparison?.rows[plain.comparison.pick!]?.label, "모의 한식당 비빔밥");
-    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock")), "jh-jjajang");
+    const ask = await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock");
+    assert.equal(quoted(ask), undefined); // 주문하라는 말이 없으면 후보만 보여 준다
+    assert.match(ask.message, /1\. 모의 중화반점 짜장면 \(12,000원 · 20분\)/);
+    assert.equal(quoted(await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서. 선택: 모의 중화반점 짬뽕", "mock")), "jh-jjamppong"); // 선택 버튼: 고른 가게·메뉴 그대로
     assert.equal(quoted(await runAgent(w.env, "빨리 먹을 수 있는 걸로 점심 시켜줘", "mock")), "jh-jjajang"); // 도착 20분
-    assert.equal(quoted(await runAgent(w.env, "칼국수 먹고 싶어", "mock")), "gs-kalguksu");
+    assert.equal(quoted(await runAgent(w.env, "칼국수 시켜줘", "mock")), "gs-kalguksu");
     const sushi = await runAgent(w.env, "초밥 먹고 싶어", "mock");
     assert.equal(quoted(sushi), undefined); assert.match(sushi.message, /초밥 메뉴가 없어요/);
-    const again = await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock");
-    assert.deepEqual(again.comparison?.rows.map((r) => r.score), (await runAgent(w.env, "중국집 음식 먹고 싶어 2만 원 안에서", "mock")).comparison?.rows.map((r) => r.score));
+    const again = await runAgent(w.env, "중국집 음식 시켜줘", "mock");
+    assert.equal(quoted(again), "jh-jjajang");
+    assert.deepEqual(again.comparison?.rows.map((r) => r.score), (await runAgent(w.env, "중국집 음식 시켜줘", "mock")).comparison?.rows.map((r) => r.score));
 
     // 충전 판단: 잔액 18,000, 예정 결제 45,000 → 27,000 부족 → 3만 원 충전(27,900 결제)
     await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);

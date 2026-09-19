@@ -406,3 +406,6 @@ button { color: inherit; }
 .receipt .kv:last-child { border-bottom: 0; }
 .receipt .kv .v { max-width: 70%; line-height: 1.45; }
 .detail-toggle { align-self: flex-start; background: none; border: 0; padding: 2px 0; font-size: 12.5px; color: var(--muted); text-decoration: underline; cursor: pointer; }
+
+.judge-fold { margin-top: 8px; }
+.judge-fold > summary { font-size: 12.5px; color: var(--muted); cursor: pointer; }
