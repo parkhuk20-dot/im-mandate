@@ -113,3 +113,24 @@ test("A·B 재검토: 금액 표현이 달라도 말한 금액만, 질문·판�
     assert.deepEqual(await w.wallet(), before);
   } finally { await w.close(); }
 });
+
+test("A·B 2차 재검토: 금액이 들어간 질문은 결제하지 않고 묻는다. 부탁형은 결제", async () => {
+  const w = await world();
+  try {
+    await w.issue(TOPUP, 50_000, 150_000, 50_000);
+    const before = await w.wallet();
+    for (const q of ["1만 원 충전해야 할까?", "3만 원 충전해도 돼?"]) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
+      assert.match(r.question ?? "", /충전할까요/, q);
+    }
+    assert.equal(payOf(await runAgent(w.env, "2만 원 충전하면 괜찮을까", "mock")), undefined); // 충전하라는 말이 없으면 잔액 안내만
+    assert.deepEqual(await w.wallet(), before);
+    const yes = await runAgent(w.env, "3만 원 충전해도 돼?. 선택: 30,000원 충전", "mock"); // 선택 버튼
+    assert.equal(payOf(yes)?.totalKrw, 27_900, yes.message);
+    const polite = await runAgent(w.env, "2만원 충전 좀 해줄래?", "mock");
+    assert.equal(payOf(polite)?.totalKrw, 18_600, polite.message);
+    const mixed = await runAgent(w.env, "3만 5천 원 충전해줘", "mock");
+    assert.equal((mixed.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, 35_000);
+  } finally { await w.close(); }
+});

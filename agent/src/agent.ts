@@ -16,7 +16,10 @@ const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? 
 const CUISINE_WORDS = /중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|피자|햄버거/;
 // "1만 원", "만원", "10,000원", "3만 원어치"를 읽는다. 숫자가 없고 "만/천"만 있으면 1만/1천.
 const SAID = /(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/;
-const saidWon = (s: string) => { const m = s.match(SAID); if (!m || (!m[1] && !m[2])) return null; const n = m[1] ? Number(m[1].replace(/,/g, "")) : 1; return Math.round(n * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
+const saidWon = (s: string) => {
+  const mc = s.match(/(\d+)\s*만\s*(\d+)\s*천\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/); // "3만 5천 원"
+  if (mc) return Number(mc[1]) * 10000 + Number(mc[2]) * 1000;
+  const m = s.match(SAID); if (!m || (!m[1] && !m[2])) return null; const n = m[1] ? Number(m[1].replace(/,/g, "")) : 1; return Math.round(n * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
 const AMOUNT = "(\\d+(?:\\.\\d+)?)\\s*(만|천)?\\s*원";
 
 const KIND = { order: "배달 주문", topup: "지역화폐 충전", pay_bill: "납부" } as const;
@@ -65,6 +68,12 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
       return `${plan.comparison.reason}. ${won(plan.faceKrw)} 충전(${won(expected)} 결제)할까요?\n1. ${won(plan.faceKrw)} 충전\n2. 충전 안 함`;
     }
     const face = said ?? 30000;
+    // 금액이 있어도 질문이면(할까·해도 돼·해야·물음표) 결제하지 않고 선택지를 낸다. "해줘/해줄래/부탁"은 명령, 선택 버튼이 보낸 문장("선택:")은 이미 고른 것
+    const command = /해\s*줘|해\s*줄래|해\s*주세요|해\s*주실|부탁/.test(request) || /선택:/.test(request);
+    if (!command && /할까|해도\s*(?:돼|될|되)|해야|될까|되나|괜찮|\?/.test(request)) {
+      run.askUser(`${won(face)} 충전할까요?`);
+      return `${won(face)} 충전(${won(face - Math.floor((face * x.catalog.discountPercent) / 100))} 결제)할까요?\n1. ${won(face)} 충전\n2. 충전 안 함`;
+    }
     if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
     if (walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`;
     return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
