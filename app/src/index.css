@@ -396,6 +396,8 @@ button { color: inherit; }
 .judge-row.dim { opacity: .55; }
 .judge-score { flex: none; font-weight: 800; font-size: 13px; color: var(--deep); }
 .judge-reason { margin: 9px 0 0; font-weight: 700; line-height: 1.5; }
+.judge-explain { margin: 9px 0 0; line-height: 1.55; }
+.judge-explain small { color: var(--muted); }
 .judge-meta { margin: 5px 0 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .judge-basis { margin: 7px 0 0; padding-top: 7px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ok); line-height: 1.5; }
 .bubble.agent:has(.judge) { max-width: 100%; }

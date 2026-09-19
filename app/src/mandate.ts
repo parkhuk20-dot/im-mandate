@@ -45,6 +45,23 @@ export function toSentence(m: Pick<MandateCore, "scope" | "limits" | "validUntil
 export const stepUpSentence = (m: Pick<MandateCore, "stepUp">) =>
   `${wonShort(m.stepUp.overKrw)}을 넘거나${m.stepUp.firstTimeMerchant ? ", 처음 보는 가게이거나," : ""} ${m.stepUp.activeHours.from}~${m.stepUp.activeHours.to} 밖이면 결제 전에 나에게 다시 묻기`;
 
+// 서명 전 위험 진단(docs/AI-역할-고도화.md ⑤): 넓게 맡기는 조건을 쉬운 말로 짚는다. 규칙으로 판정하고, 막지는 않는다(사용자가 정한다).
+export function mandateRisks(m: Pick<MandateCore, "scope" | "limits" | "stepUp" | "validFrom" | "validUntil">): string[] {
+  const out: string[] = [], { perTransactionKrw: per, monthlyKrw: mon } = m.limits;
+  const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)), { from, to } = m.stepUp.activeHours;
+  const open = from <= to ? mins(to) - mins(from) : 1440 - mins(from) + mins(to); // 결제해도 되는 시간(분)
+  const days = Math.round((Date.parse(m.validUntil) - Date.parse(m.validFrom)) / 86400e3);
+  if (m.scope.categories.length) out.push(`특정 가게가 아니라 ${m.scope.categories.map((c) => CATEGORY_NAME[c] ?? c).join("·")}의 모든 가맹점에 맡겨요. ${m.stepUp.firstTimeMerchant ? "처음 결제하는 가게만 한 번 묻고, 그 뒤로는 묻지 않아요." : "처음 보는 가게에서도 묻지 않아요."}`);
+  if (per >= mon) out.push(`한 번에 한 달 한도(${wonShort(mon)})를 다 쓸 수 있어요.`);
+  else if (per >= mon * 0.8) out.push(`한 번에 한 달 한도의 대부분(${wonShort(per)} / ${wonShort(mon)})을 쓸 수 있어요.`);
+  if (m.stepUp.overKrw >= per) out.push(`다시 묻는 금액(${wonShort(m.stepUp.overKrw)})이 한 번 한도 이상이라, 금액 때문에 다시 묻는 일은 없어요.`);
+  if (!m.stepUp.firstTimeMerchant && !m.scope.categories.length) out.push("처음 보는 가게에서도 다시 묻지 않아요.");
+  if (open >= 20 * 60) out.push("밤늦게나 새벽에도 묻지 않고 결제할 수 있어요.");
+  if (days > 180) out.push(`맡기는 기간이 ${days}일로 길어요. 필요한 만큼만 맡기는 편이 안전해요.`);
+  if (mon >= 300_000) out.push(`한 달 한도가 ${wonShort(mon)}으로 커요.`);
+  return out;
+}
+
 // 결제내역의 거절 사유는 코드 대신 쉬운 말로(코드는 결제 내역의 "세부내역 확인"에만 있다)
 export const DENY_KO: Record<string, string> = {
   PER_TX_LIMIT: "1회 한도 초과", MONTHLY_LIMIT: "월 한도 초과", INSUFFICIENT_FUNDS: "잔액 부족", BILL_ALREADY_PAID: "이미 낸 고지서",

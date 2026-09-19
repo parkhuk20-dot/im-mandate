@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Comparison, onDeviceUnknown, type MandateView, type Payment, type RunResult, type StepUp } from "./api.ts";
 import { hashCanonical, loadOrCreateDeviceKey, signHash, signMandate, type DeviceKey } from "./device.ts";
-import { ACTION_NAME, CATEGORY_NAME, DENY_KO, TEMPLATES, buildMandate, wonShort, stepUpSentence, toSentence, won, type Draft, type MerchantInfo } from "./mandate.ts";
+import { ACTION_NAME, CATEGORY_NAME, DENY_KO, TEMPLATES, buildMandate, mandateRisks, wonShort, stepUpSentence, toSentence, won, type Draft, type MerchantInfo } from "./mandate.ts";
 import { Dispute } from "./Dispute.tsx";
 import { ImAvatar, ImMark } from "./ImMark.tsx";
 
@@ -211,6 +211,7 @@ function ComparisonCard({ c }: { c: Comparison }) {
         ))}
         {c.rows.length > JUDGE_ROWS && <p className="judge-meta" style={{ margin: "2px 0 0" }}>외 {c.rows.length - JUDGE_ROWS}개는 순위가 낮아 생략</p>}
       </div>
+      {c.explanation && <p className="judge-explain">{c.explanation.text}<small> · {c.explanation.by === "model" ? "AI 설명(계산 결과만 보고 씀)" : "규칙 설명"}</small></p>}
       <p className="judge-reason">{c.reason}</p>
       {c.weights && <p className="judge-meta">순위 기준: {c.weights} (규칙으로 계산)</p>}
       {c.inputs && <p className="judge-meta">{c.inputs}</p>}
@@ -375,6 +376,7 @@ function Delegate({ initial, device, merchants, active, onBack, onDone }: { init
         <Card>
           <p className="sentence">AI 에이전트는 <em>{toSentence(preview, merchants)}</em> 결제할 수 있어요.</p>
           <p className="small muted" style={{ margin: "12px 2px 16px", lineHeight: 1.6 }}>{stepUpSentence(preview)}. 카드번호·비밀번호는 넘기지 않아요. 언제든 홈에서 거둘 수 있어요.</p>
+          {mandateRisks(preview).length > 0 && <div className="alert" style={{ marginBottom: 10 }}><h3>서명 전에 확인해 보세요</h3><ul className="small muted" style={{ margin: "4px 0 0", paddingLeft: 18, lineHeight: 1.6 }}>{mandateRisks(preview).map((r) => <li key={r}>{r}</li>)}</ul></div>}
           {msg && <div className="alert err"><h3>{msg}</h3></div>}
           {replace && same.length > 0 && <div className="alert" style={{ marginBottom: 10 }}><h3>이미 같은 일을 맡겼어요</h3><p className="small muted" style={{ margin: "4px 0 0" }}>{toSentence(same[0]!.mandate, merchants)}. 새 조건으로 바꾸면 기존 위임은 거둬요.</p></div>}
           <button className="btn dark" disabled={busy || !valid} onClick={issue}>{replace && same.length > 0 ? "기존 것 거두고 새 조건으로 맡기기" : "내 기기 키로 서명하고 맡기기"}</button>
