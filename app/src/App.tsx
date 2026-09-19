@@ -8,7 +8,7 @@ import { Dispute } from "./Dispute.tsx";
 import { ImAvatar, ImMark } from "./ImMark.tsx";
 
 type Tab = "home" | "delegate" | "history" | "all";
-const REASON_KO: Record<string, string> = { OVER_AMOUNT: "정해 둔 금액을 넘는 결제", FIRST_TIME_MERCHANT: "처음 보는 가게", OUTSIDE_ACTIVE_HOURS: "정해 둔 시간대 밖" };
+const REASON_KO: Record<string, string> = { OVER_AMOUNT: "정해 둔 금액을 넘는 결제", FIRST_TIME_MERCHANT: "처음 보는 가게", OUTSIDE_ACTIVE_HOURS: "정해 둔 시간대 밖", AGENT_FLAGGED: "가게 설명에 AI를 향한 지시문이 있음" };
 const DECISION_BADGE: Record<Payment["decision"], [string, string]> = { APPROVED: ["ok", "결제됨"], DENIED: ["warn", "차단됨"], STEP_UP_REQUIRED: ["pending", "확인 대기"] };
 const time = (iso: string) => `${Number(iso.slice(5, 7))}.${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`;
 

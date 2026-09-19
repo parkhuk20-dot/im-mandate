@@ -12,6 +12,7 @@ export type PolicyInput = {
   monthlyUsedKrw: number; balances: Record<FundingSource, number>; paidMerchantBefore: boolean;
   billPaidBefore?: boolean; // 같은 고지서(billRef.billId)가 이미 승인됐는가. 다른 견적이라도 같은 고지서를 두 번 내지 않는다
   skipStepUp?: boolean; // 단계 상승 승인 시 ①~⑦만 다시 돈다
+  agentFlagged?: boolean; // 에이전트가 위험 표시(riskFlags)를 붙였다 → 단계 상승을 더할 뿐, 어떤 검사도 건너뛰지 않는다
 };
 export type Verdict = { decision: Decision; reason: string | null; checks: Check[]; stepUpReasons: StepUpReason[]; fundingSource: FundingSource; monthKey: string };
 
@@ -28,13 +29,14 @@ export function inScope(m: IntentMandateCore, merchant: MerchantEntry, action: A
   return m.scope.actions.includes(action) && merchant.actions.includes(action) ? null : "ACTION_NOT_ALLOWED";
 }
 
-export function stepUpReasonsOf(m: IntentMandateCore, merchantId: string, totalKrw: number, now: string, paidMerchantBefore: boolean): StepUpReason[] {
+export function stepUpReasonsOf(m: IntentMandateCore, merchantId: string, totalKrw: number, now: string, paidMerchantBefore: boolean, agentFlagged = false): StepUpReason[] {
   const out: StepUpReason[] = [];
   if (totalKrw > m.stepUp.overKrw) out.push("OVER_AMOUNT");
   // 처음 보는 가맹점 = 위임장에 ID로 지정되지 않았고, 이 위임장으로 완료된 결제가 없다.
   if (m.stepUp.firstTimeMerchant && !m.scope.merchantIds.includes(merchantId) && !paidMerchantBefore) out.push("FIRST_TIME_MERCHANT");
   const t = kst(now).slice(11, 16), { from, to } = m.stepUp.activeHours;
   if (!(from <= to ? t >= from && t < to : t >= from || t < to)) out.push("OUTSIDE_ACTIVE_HOURS"); // [from, to), 자정을 넘는 구간도 허용
+  if (agentFlagged) out.push("AGENT_FLAGGED"); // 이미 결제한 가게여도 다시 묻는다
   return out;
 }
 
@@ -57,7 +59,7 @@ export function evaluate(i: PolicyInput): Verdict {
     checks.push(code ? { step, ok: false, code } : { step, ok: true });
     if (code) return { decision: "DENIED", reason: code, checks, stepUpReasons: [], fundingSource, monthKey };
   }
-  const stepUpReasons = i.skipStepUp ? [] : stepUpReasonsOf(m, c.merchantId, total, i.now, i.paidMerchantBefore);
+  const stepUpReasons = i.skipStepUp ? [] : stepUpReasonsOf(m, c.merchantId, total, i.now, i.paidMerchantBefore, i.agentFlagged);
   if (!i.skipStepUp) checks.push(stepUpReasons.length ? { step: 8, ok: false, code: "STEP_UP_REQUIRED" } : { step: 8, ok: true });
   return { decision: stepUpReasons.length ? "STEP_UP_REQUIRED" : "APPROVED", reason: null, checks, stepUpReasons, fundingSource, monthKey };
 }

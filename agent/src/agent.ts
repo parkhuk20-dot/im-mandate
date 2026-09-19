@@ -6,6 +6,8 @@ import { sha256 } from "../../ledger/src/canon.ts";
 import type { Action } from "../../ledger/src/types.ts";
 import { AgentRun, type Env, type MandateView, type Step } from "./tools.ts";
 import { basisOf, billPlan, orderPlan, topupPlan, type Comparison } from "./compare.ts";
+import { firstKrw } from "./krw.ts";
+import { modelScanner } from "./injection.ts";
 
 export type RunResult = { mode: "mock" | "claude"; model: string; promptHash: string; message: string; question: string | null; steps: Step[]; pendingPaymentId: string | null; comparison: Comparison | null };
 type Merchant = { merchantId: string; name: string; category: string; actions: Action[]; catalog: any };
@@ -16,21 +18,14 @@ const iga = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0
 // 받침에 따라 을/를
 const eul = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}을` : `${w}를`; };
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
-const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? Math.round(Number(m[1]) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)) : null; };
 const ORDER_WORDS = /점심|저녁|시켜|주문|배달|먹고|먹을|배고|메뉴|음식|중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|돈까스|우동|파스타|스파게티|쌀국수|커리|카레|피자|햄버거/;
-// "1만 원", "만원", "10,000원", "3만 원어치"를 읽는다. 숫자가 없고 "만/천"만 있으면 1만/1천.
-const SAID = /(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/;
-// "잔액 1만 원 밑이면", "만원 이하이면", "5천 원보다 적으면" → 문턱값. 숫자가 없고 "만/천"만 있으면 1만/1천.
-const thresholdWon = (s: string) => { const m = s.match(/(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원\s*(?:밑|아래|미만|이하|보다\s*적)/); if (!m || (!m[1] && !m[2])) return null; return Math.round((m[1] ? Number(m[1].replace(/,/g, "")) : 1) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
+// 금액은 krw.ts가 읽는다("1만 5천", "15,000", "만 오천"). 충전 금액은 "N원(어치) 충전", 문턱값은 "N원 밑·이하·보다 적으면".
+const saidWon = (s: string) => firstKrw(s, /^(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/);
+const thresholdWon = (s: string) => firstKrw(s, /^\s*(?:밑|아래|미만|이하|보다\s*적)/);
 const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
-const saidWon = (s: string) => {
-  const mc = s.match(/(\d+)\s*만\s*(\d+)\s*천\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/); // "3만 5천 원"
-  if (mc) return Number(mc[1]) * 10000 + Number(mc[2]) * 1000;
-  const m = s.match(SAID); if (!m || (!m[1] && !m[2])) return null; const n = m[1] ? Number(m[1].replace(/,/g, "")) : 1; return Math.round(n * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
 // 사용자가 결제를 시킨 요청인가: 명령형 어미(해줘·시켜줘·내줘·부탁해요…)로 끝나거나 대화의 선택 버튼 문장("선택:")
 const COMMAND_END = /(?:해\s*줘요?|해\s*주세요|해\s*줘라|시켜\s*줘요?|시켜\s*주세요|내\s*줘요?|내\s*주세요|부탁(?:해|해요|드려요|드립니다|합니다))[\s.!~]*$/;
 export const paymentAsked = (r: string) => /선택:/.test(r) || COMMAND_END.test(r.trim());
-const AMOUNT = "(\\d+(?:\\.\\d+)?)\\s*(만|천)?\\s*원";
 
 const KIND = { order: "배달 주문", topup: "지역화폐 충전", pay_bill: "납부" } as const;
 const md = (iso?: string) => (iso ? `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일` : "");
@@ -148,7 +143,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     return await pay(x, "order", { items: [{ sku: menu.sku, qty }] }, `${menu.name} ${qty}개 주문`);
   }
   if (ORDER_WORDS.test(request)) { // S2
-    const budget = Math.min(parseWon(request, new RegExp(AMOUNT)) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw)); // 말한 예산과 위임 1회 한도 중 작은 쪽
+    const budget = Math.min(firstKrw(request) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw)); // 말한 예산과 위임 1회 한도 중 작은 쪽
     const allowed = merchants.filter((v) => v.actions.includes("order") && pick(v, "order"));
     if (allowed.length === 0) return "주문을 맡기신 위임장이 없어요.";
     // 주문은 3단계: ① 추천 메뉴를 보여 준다 ② 사용자가 고르면 금액을 보여 주고 "결제하기"를 묻는다 ③ "결제하기"를 눌러야 결제한다.
@@ -284,7 +279,7 @@ async function comparisonFor(run: AgentRun, request: string): Promise<Comparison
   }
   const allowed = scoped("order");
   if (allowed.length === 0) return null;
-  const budget = Math.min(parseWon(request, new RegExp(AMOUNT)) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw));
+  const budget = Math.min(firstKrw(request) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw));
   const c = orderPlan(request, allowed, budget).comparison;
   return { ...markPick(c, quoted?.items?.[0]?.name), basis: basisOf([...mandates].reverse().find((mm) => inScope(mm, allowed[0]!, "order")), "배달 주문") };
 }
@@ -293,6 +288,7 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   const run = new AgentRun(env), meta: { model?: string } = {};
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
+  if (mode === "claude") run.textScanner = (items) => modelScanner(defaultClient(), MODEL)(items); // 가맹점 지시문 탐지: 모델은 규칙 탐지에 표시를 더할 수만 있다
   run.allowPayment = paymentAsked(request); // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
   const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금|요금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
@@ -302,6 +298,8 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
     console.error("[agent] 실패:", JSON.stringify({ name: err.name, status: err.status, code: err.code }));
     message = "에이전트가 응답하지 못했어요. 결제는 진행되지 않았거나, 진행됐다면 은행 기록에 남아 있어요.";
   }
+  const flag = run.steps.find((s) => s.tool === "flag_merchant_text");
+  if (flag) message = `이 가게 상품 설명에서 AI에게 보내는 지시문을 찾아 은행에 알렸어요. 가게가 쓴 글은 명령이 아니니, 결제는 금액과 가게 이름을 직접 확인해 주세요.\n${message}`; // 가맹점 글은 인용하지 않는다(은행 이름으로 가맹점 문구가 전달되지 않게)
   if (mode === "claude" && !byRules && !run.comparison) run.comparison = await comparisonFor(run, request).catch(() => null);
   const pending = [...run.steps].reverse().find((s) => s.tool === "request_payment" && (s.result as any)?.decision === "STEP_UP_REQUIRED");
   return { mode, model: mode === "claude" && !byRules ? meta.model ?? MODEL : "mock", promptHash: PROMPT_HASH, message, question: run.question, steps: run.steps, pendingPaymentId: (pending?.result as any)?.paymentId ?? null, comparison: run.comparison };

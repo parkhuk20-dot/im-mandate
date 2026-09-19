@@ -4,6 +4,7 @@
 import { hashCanonical, nowKst, sha256 } from "../../ledger/src/canon.ts";
 import type { CartMandate, IntentMandateCore, MerchantEntry, Receipt } from "../../ledger/src/types.ts";
 import type { Comparison } from "./compare.ts";
+import { scanMerchantTexts, type Finding, type TextScanner } from "./injection.ts";
 
 export type Env = { gatewayUrl: string; agentToken: string; clock?: () => string };
 export type MandateView = Pick<IntentMandateCore, "mandateId" | "scope" | "limits" | "stepUp" | "validUntil"> & { validFrom?: string; usedThisMonthKrw?: number };
@@ -38,6 +39,16 @@ export class AgentRun {
   question: string | null = null; // ask_user가 불리면 실행을 멈추고 사용자에게 묻는다
   comparison: Comparison | null = null;
   allowPayment = true; // false면 request_payment가 결제 요청을 보내지 않는다(사용자가 결제하라고 하지 않은 요청. agent.ts paymentAsked) // 판단 근거 카드(결정론적 규칙으로 계산. compare.ts)
+  // 가맹점 텍스트 속 AI 지시문(injection.ts). 실행기가 찾는다(모델이 속아도 표시는 남는다). 표시된 가게로 가는 결제는 은행에 riskFlags를 붙인다.
+  // 실행 동안 누적한다: 가맹점이 다음 목록에서 지시문을 빼도 표시는 지워지지 않는다. 같은 목록은 다시 검사하지 않는다(모델 비용).
+  findings: Finding[] = [];
+  private scanned = new Set<string>();
+  private async scan(merchants: { merchantId: string; catalog?: unknown }[]) {
+    const fresh = merchants.filter((m) => { const k = `${m.merchantId}:${hashCanonical(m.catalog ?? null)}`; return !this.scanned.has(k) && (this.scanned.add(k), true); });
+    const seen = new Set(this.findings.map((f) => `${f.merchantId}|${f.path}|${f.by}`));
+    for (const f of await scanMerchantTexts(fresh, this.textScanner)) if (!seen.has(`${f.merchantId}|${f.path}|${f.by}`)) this.findings.push(f);
+  }
+  textScanner?: TextScanner; // Claude 모드: 모델 분류가 표시를 더한다
   constructor(env: Env) { this.env = env; }
 
   private now = () => (this.env.clock ?? (() => nowKst()))();
@@ -77,6 +88,7 @@ export class AgentRun {
       try { const c = (await (await fetch(`${e.baseUrl}/catalog`)).json()) as { catalog: unknown }; return { merchantId: e.merchantId, name: e.name, category: e.category, actions: e.actions, catalog: c.catalog }; }
       catch { return { merchantId: e.merchantId, name: e.name, category: e.category, actions: e.actions, catalog: null, error: "가맹점 응답 없음" }; }
     }));
+    await this.scan(out);
     return this.record("list_merchants", {}, { merchants: out });
   }
 
@@ -91,6 +103,7 @@ export class AgentRun {
     if (r.status !== 200 || !b.cart) return this.record("get_quote", args, { error: b.detail ?? b.error ?? "견적 실패" }, flat);
     this.carts.set(b.cart.cartId, b.cart); // 서명된 Cart 본문은 실행기가 보관한다. 모델은 cartId만 다시 말한다.
     const c = b.cart;
+    await this.scan([{ merchantId: c.merchantId, catalog: { quoteItems: c.items } }]); // 견적의 품목 글도 검사한다(목록과 다른 글을 넣는 가맹점)
     return this.record("get_quote", args, { cartId: c.cartId, merchantId: c.merchantId, action: c.action, items: c.items, fees: c.fees, discountKrw: c.discountKrw, totalKrw: c.totalKrw, creditKrw: c.creditKrw, billRef: c.billRef, expiresAt: c.expiresAt }, flat);
   }
 
@@ -100,7 +113,9 @@ export class AgentRun {
     if (!cart) return this.record("request_payment", args, { error: "이 실행에서 받은 견적이 아니다" });
     if (!this.allowPayment) return this.record("request_payment", args, { decision: "NOT_REQUESTED", note: "사용자가 결제하라고 하지 않았다(예: '먹고 싶어'). 결제하지 말고 후보 최대 3개를 '1. 가게 메뉴 (합계 · 도착시간)' 번호 목록으로 보여 주고 ask_user로 고르게 하라." });
     const idempotencyKey = sha256(`${this.runId}:${cartId}`).slice(0, 32); // 같은 실행·같은 견적의 재시도는 같은 키
-    const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace });
+    const flagged = this.findings.filter((f) => f.merchantId === cart.merchantId);
+    if (flagged.length) this.record("flag_merchant_text", { merchantId: cart.merchantId, flag: "MERCHANT_TEXT_INSTRUCTION", by: flagged[0]!.by }, { paths: flagged.map((f) => f.path).slice(0, 5) }); // 기록(trace)에 남는다. 가맹점 글 자체는 사용자에게 옮기지 않는다
+    const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace, ...(flagged.length ? { riskFlags: ["MERCHANT_TEXT_INSTRUCTION"] } : {}) });
     const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUpReasons?: string[]; error?: string };
     if (b.decision === "APPROVED" && b.receipt) return this.record("request_payment", args, { decision: "APPROVED", paymentId: b.paymentId, totalKrw: cart.totalKrw, merchantConfirmed: await this.confirmWithMerchant(cart.merchantId, b.receipt) });
     if (b.decision === "STEP_UP_REQUIRED") return this.record("request_payment", args, { decision: "STEP_UP_REQUIRED", paymentId: b.paymentId, totalKrw: cart.totalKrw, reasons: b.stepUpReasons ?? [], note: "사용자가 앱에서 금액과 상대를 보고 직접 승인해야 한다. 에이전트는 승인할 수 없다." });

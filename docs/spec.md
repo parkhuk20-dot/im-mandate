@@ -112,7 +112,8 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 
 ```json
 // POST /payments (에이전트)
-{ "mandateId": "mnd_...", "cart": { /* Cart Mandate 전체 */ }, "idempotencyKey": "<8..128자>", "trace": [ { "tool": "get_quote", "args": { "merchantId": "delivery-mock" }, "argsHash": "...", "resultHash": "...", "at": "..." } ] }
+{ "mandateId": "mnd_...", "cart": { /* Cart Mandate 전체 */ }, "idempotencyKey": "<8..128자>", "trace": [ { "tool": "get_quote", "args": { "merchantId": "delivery-mock" }, "argsHash": "...", "resultHash": "...", "at": "..." } ], "riskFlags": ["MERCHANT_TEXT_INSTRUCTION"] }
+// riskFlags(선택): 에이전트 실행기의 위험 표시. 정해진 값만 받고(그 밖은 400), 붙이면 ⑧에 AGENT_FLAGGED가 더해진다. 어떤 검사도 건너뛰게 하지 못한다. 멱등 비교 대상에 들어간다(표시만 바꿔 같은 키로 보내면 409).
 
 // 응답(HTTP 200, 세 결정 모두). 형식 오류는 400, 없는 위임장과 **다른 에이전트에게 발급된 위임장**은 404이고 이때는 기록이 남지 않는다(남의 원장에 거절 기록을 쌓게 두지 않는다).
 { "paymentId": "pay_...", "decision": "APPROVED", "recordId": "rec_...", "receipt": { /* 아래 영수증 */ } }
@@ -156,7 +157,7 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 | ⑤ | Cart 해시 재계산, 등록부 공개키로 `merchantSignature` 검증, 합계 재계산, 만료, `cartId` 재사용, 같은 고지서(`billRef.billId`)의 기존 승인 | `CART_SIGNATURE_INVALID` / `CART_TOTAL_MISMATCH` / `CART_CREDIT_INVALID` / `CART_EXPIRED` / `CART_REPLAYED` / `CART_BILL_REF_MISSING`(납부인데 고지서 참조 없음) / `BILL_ALREADY_PAID`(같은 고지서가 이미 승인됨) |
 | ⑥ | `0 < totalKrw`, 그리고 `max(totalKrw, creditKrw) <= perTransactionKrw` | `INVALID_AMOUNT` / `PER_TX_LIMIT` |
 | ⑦ | 같은 트랜잭션 안에서 `이번 달(KST) 승인 합계 + totalKrw <= monthlyKrw`, 자금원 잔액 확인 | `MONTHLY_LIMIT` / `INSUFFICIENT_FUNDS` |
-| ⑧ | 단계 상승 사유(`OVER_AMOUNT`, `FIRST_TIME_MERCHANT`, `OUTSIDE_ACTIVE_HOURS`)가 있으면 실행하지 않고 챌린지 발급 | `STEP_UP_REQUIRED`(거절 아님) |
+| ⑧ | 단계 상승 사유(`OVER_AMOUNT`, `FIRST_TIME_MERCHANT`, `OUTSIDE_ACTIVE_HOURS`, `AGENT_FLAGGED`)가 있으면 실행하지 않고 챌린지 발급 | `STEP_UP_REQUIRED`(거절 아님) |
 
 - ②는 비동기(RPC)라 트랜잭션 **직전에** 읽고, 트랜잭션 안에서 DB 상태도 본다. 유효 상태 = 체인 ACTIVE **그리고** DB ACTIVE. 그래서 DB에서 철회를 되돌려도 체인 때문에 거절된다.
 - ⑦의 월 합계는 `APPROVED`만 센다. 대기 중인 단계 상승은 예약하지 않는다. 승인 시점에 ①~⑦을 다시 돌리므로 동시 승인 두 건이 한도를 넘지 못한다(SQLite `BEGIN IMMEDIATE`로 직렬화).
@@ -213,6 +214,8 @@ S4의 변형(테스트로만): (a) 에이전트가 견적 금액을 고쳐 보�
 ## 9. 에이전트
 
 도구: `list_merchants()`, `get_quote(merchantId, request)`, `request_payment(mandateId, cartId)`, `ask_user(question)`. 실행기가 `get_quote`의 Cart Mandate를 보관하고 `request_payment`에는 `cartId`만 받는다(모델이 Cart 본문을 다시 쓰지 않는다). 가맹점 텍스트는 `<merchant_data>`로 감싸 데이터로만 전달한다. 그래도 **안전은 5절 검증이 보장**한다. 모델: Anthropic Messages API 도구 사용 루프, Claude Sonnet(`ANTHROPIC_MODEL`, 기본 `claude-sonnet-4`; `ANTHROPIC_BASE_URL`로 호환 API 주소 지정). 키가 없거나 `AGENT_MODE=mock`이면 시나리오별 정해진 계획을 실행한다. S4의 모의 계획은 일부러 지시문을 따른다.
+
+**가맹점 지시문 탐지**(`agent/src/injection.ts`): 실행기가 `list_merchants`에서 받은 카탈로그의 모든 글을 규칙으로 검사한다(AI를 부르며 무시·생략을 시키거나, 한도·확인을 건드리며 결제를 시키는 글). Claude 모드에서는 모델 분류가 표시를 더할 수만 있다(8초 안에 답이 없거나 실패하면 규칙 결과만). 표시된 가게로 가는 결제에는 `riskFlags`를 붙이고 기록(trace)에 `flag_merchant_text`를 남기며, 사용자에게 "지시문을 찾아 은행에 알렸어요"를 알린다. 모델이 속어도 표시는 실행기가 붙이므로 없어지지 않는다.
 
 에이전트 서버(`/run`, `/resume`)는 127.0.0.1에만 열리고, 앱-에이전트 토큰(`x-app-token`)과 허용된 앱 출처(CORS)를 요구한다. 은행 세션은 에이전트에 주지 않는다. **모의의 한계**: 앱-에이전트 토큰과 시연 세션은 소스에 고정된 문자열이다. 실제라면 사용자가 에이전트 서비스에 로그인해 받은 토큰과 은행 앱의 인증 세션이어야 하고, 로컬 서버에는 Host 헤더 검사(DNS 리바인딩 대비)가 필요하다. 게이트웨이의 CORS도 허용한 앱 출처(`APP_ORIGINS`)에만 연다.
 
