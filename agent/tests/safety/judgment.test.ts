@@ -159,7 +159,7 @@ test("6차 K1: 결제하라는 말이 없으면 모의 모드에서도 결제하
   try {
     await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
     const before = await w.wallet();
-    for (const q of ["과태료 얼마야?", "증명서 수수료 얼마야?", "과태료 내야 할까?"]) {
+    for (const q of ["과태료 얼마야?", "증명서 수수료 얼마야?", "과태료 내야 할까?", "과태료 확인해줘", "과태료 조회해줘", "과태료 얼마인지 확인해 주세요", "과태료 내역 정리해줘"]) {
       const r = await runAgent(w.env, q, "mock");
       assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
       assert.match(r.message, /낼까요\?/, q);
