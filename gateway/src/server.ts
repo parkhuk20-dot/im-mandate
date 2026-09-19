@@ -108,6 +108,7 @@ export function createApp(opts: GatewayOptions) {
         const agentId = Object.hasOwn(opts.agentTokens, token) ? opts.agentTokens[token]! : null;
         if (!agentId) return json(401, { error: "unauthorized" });
         if (m === "GET" && path === "/agent/mandates") return json(200, { mandates: gateway.agentMandates(agentId) });
+        if (m === "GET" && path === "/agent/recent-orders") return json(200, { orders: gateway.agentRecentOrders(agentId) });
         if (m === "GET" && path === "/agent/wallet") return json(200, gateway.agentWallet(agentId, str(url.searchParams.get("mandateId"), "mandateId", 100)));
         if (m === "GET" && (r = path.match(/^\/agent\/payments\/([\w-]+)$/))) return json(200, gateway.agentPayment(agentId, r[1]!));
         if (m === "POST" && path === "/payments") return json(200, await gateway.pay(agentId, parsePayment(body)));

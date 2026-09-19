@@ -65,6 +65,11 @@ export class AgentRun {
     return ctx;
   }
 
+  async recentOrders(): Promise<{ sku: string; name: string; at: string }[]> {
+    const r = await this.gw("GET", "/agent/recent-orders");
+    return r.status === 200 ? r.body.orders : [];
+  }
+
   async listMerchants() {
     const r = await this.gw("GET", "/merchants");
     this.registry = (r.body.merchants ?? []) as MerchantEntry[];

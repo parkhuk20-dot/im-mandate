@@ -42,7 +42,8 @@ type Store = { name: string; area?: string; cuisine?: string; etaMin?: number; d
 export type OrderOption = { merchantId: string; store: Store; menu: Store["menu"][number]; total: number; eta: number };
 
 const DISH_SYNONYMS = [/파스타|스파게티/, /돈가스|돈까스|카츠/, /카레|커리/, /짜장/, /짬뽕/, /초밥|스시/, /햄버거|버거/];
-export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number) {
+// recent: 최근 주문한 메뉴 sku(최신 먼저). 같은 메뉴는 크게, 같은 가게는 조금 순위를 내린다(매번 같은 메뉴만 나오지 않게).
+export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number, recent: string[] = []) {
   const prefDef = CUISINES.find((c) => c.re.test(request)) ?? null, pref = prefDef?.key ?? null;
   const fast = /빨리|급해|빠른|서둘/.test(request), cheap = /싸게|저렴|아껴/.test(request);
   const w = fast ? { price: 25, eta: 45, pref: 20, disc: 10 } : cheap ? { price: 65, eta: 5, pref: 20, disc: 10 } : { price: 50, eta: 20, pref: 20, disc: 10 };
@@ -55,7 +56,10 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
   const wants = (o: OrderOption) => (named.length ? named.includes(o) : dish ? dish.test(o.menu.name) : prefDef ? o.store.cuisine === prefDef.key || prefDef.re.test(o.menu.name) : true);
   const within = all.filter((o) => o.total <= budget);
   const minTotal = Math.min(...within.map((o) => o.total)), minEta = Math.min(...within.map((o) => o.eta)), maxDisc = Math.max(0, ...within.map((o) => o.store.localCurrencyDiscountKrw));
-  const score = (o: OrderOption) => round1(w.price * (minTotal / o.total) + w.eta * (minEta / o.eta) + w.pref * (wants(o) ? 1 : 0) + w.disc * (maxDisc ? o.store.localCurrencyDiscountKrw / maxDisc : 0));
+  const recentStore = (o: OrderOption) => recent.some((sku) => o.store.menu.some((mm) => mm.sku === sku));
+  const recentNames = all.filter((o) => recent.slice(0, 3).includes(o.menu.sku)).map((o) => o.menu.name); // 최근 3건의 메뉴 이름(다른 가게의 같은 메뉴도 낮춘다)
+  const recentPenalty = (o: OrderOption) => (recent.slice(0, 3).includes(o.menu.sku) ? 25 : recentNames.includes(o.menu.name) ? 15 : recentStore(o) ? 8 : 0);
+  const score = (o: OrderOption) => round1(w.price * (minTotal / o.total) + w.eta * (minEta / o.eta) + w.pref * (wants(o) ? 1 : 0) + w.disc * (maxDisc ? o.store.localCurrencyDiscountKrw / maxDisc : 0) - recentPenalty(o));
   const scored = all.map((o) => ({ o, score: o.total <= budget ? score(o) : null }))
     .sort((a, b) => Number(wants(b.o) && b.score !== null) - Number(wants(a.o) && a.score !== null) || (b.score ?? -1) - (a.score ?? -1) || a.o.total - b.o.total || a.o.eta - b.o.eta); // 선호에 맞는 것 먼저
   const eligible = scored.filter((x) => x.score !== null && wants(x.o));
@@ -63,7 +67,7 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
   const prefLabel = named.length ? named[0]!.menu.name : dish ? word : pref;
   const rows = scored.map((x) => ({
     label: `${x.o.store.name} ${x.o.menu.name}`,
-    cells: [won(x.o.total), won(x.o.store.deliveryFeeKrw), x.o.store.localCurrencyDiscountKrw ? `-${won(x.o.store.localCurrencyDiscountKrw)}` : "-", `${x.o.eta}분`, `${x.o.store.cuisine ?? "-"}${x.o.store.area ? ` · ${x.o.store.area}` : ""}`],
+    cells: [won(x.o.total), won(x.o.store.deliveryFeeKrw), x.o.store.localCurrencyDiscountKrw ? `-${won(x.o.store.localCurrencyDiscountKrw)}` : "-", `${x.o.eta}분`, `${x.o.store.cuisine ?? "-"}${x.o.store.area ? ` · ${x.o.store.area}` : ""}${recent.slice(0, 3).includes(x.o.menu.sku) ? " · 최근 주문" : ""}`],
     ...(x.score !== null ? { score: x.score } : { note: "예산 초과" }),
   }));
   const reason = best
@@ -72,10 +76,18 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     : prefLabel ? `예산 ${won(budget)} 안에서 ${prefLabel} 메뉴를 찾지 못했어요` : `예산 ${won(budget)} 안에서 주문할 수 있는 메뉴가 없어요`;
   const comparison: Comparison = {
     kind: "order", title: `배달 메뉴 ${all.length}개 비교`, criteria: ["가격", "배달비", "도착시간", "할인", prefLabel ? `선호(${prefLabel})` : "선호"],
-    weights: `가격 ${w.price} · 도착 ${w.eta} · 선호 ${w.pref} · 할인 ${w.disc}${fast ? " (빨리)" : cheap ? " (저렴하게)" : ""}`,
+    weights: `가격 ${w.price} · 도착 ${w.eta} · 선호 ${w.pref} · 할인 ${w.disc}${fast ? " (빨리)" : cheap ? " (저렴하게)" : ""}${recent.length ? " · 최근 주문한 메뉴는 낮춤" : ""}`,
     columns: ["합계", "배달비", "할인", "도착", "종류"], rows, pick: best ? scored.indexOf(best) : null, reason, inputs: (merchants.map((v) => v.catalog?.source).find(Boolean) as string | undefined) ?? null, basis: null,
   };
-  return { best: best?.o ?? null, top: eligible.slice(0, 3).map((x) => x.o), comparison, pref: prefLabel };
+  // 추천 3개는 서로 다른 가게에서, 음식 종류도 되도록 겹치지 않게(순위 순으로 고르되 이미 고른 가게는 건너뛰고, 종류가 겹치면 뒤로)
+  const top: OrderOption[] = [];
+  for (const pass of [0, 1]) for (const x of eligible) {
+    if (top.length >= 3) break;
+    if (top.includes(x.o) || top.some((t) => t.store === x.o.store)) continue;
+    if (pass === 0 && !named.length && !dish && top.some((t) => t.store.cuisine === x.o.store.cuisine)) continue;
+    top.push(x.o);
+  }
+  return { best: best?.o ?? null, top, comparison, pref: prefLabel };
 }
 
 // ---------- 과태료·공과금: 납부기한 + 감면 여부 + 금액 + 잔액 ----------

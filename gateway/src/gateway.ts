@@ -142,6 +142,12 @@ export class Gateway {
     const t = Date.parse(this.now());
     return { walletKrw: this.balances(row.principal_id).wallet, upcoming: UPCOMING_DEMO.map((u) => ({ name: u.name, amountKrw: u.amountKrw, dueDate: nowKst(new Date(t + u.inDays * 86400e3)).slice(0, 10) })) };
   }
+  // 이 에이전트가 최근 결제한 배달 주문 5건(메뉴 sku·이름·시각). 같은 메뉴만 추천하지 않게 추천 순위에 쓴다. 금액·주소는 주지 않는다.
+  agentRecentOrders(agentId: string) {
+    const rows = this.db.prepare("SELECT cart, created_at FROM payments WHERE agent_id = ? AND status = 'APPROVED' ORDER BY created_at DESC, rowid DESC LIMIT 20").all(agentId) as { cart: string; created_at: string }[];
+    return rows.map((r) => ({ cart: JSON.parse(r.cart) as CartMandate, at: r.created_at })).filter((r) => r.cart.action === "order").slice(0, 5)
+      .map((r) => ({ merchantId: r.cart.merchantId, sku: r.cart.items[0]?.sku ?? "", name: r.cart.items[0]?.name ?? "", at: r.at }));
+  }
   agentPayment(agentId: string, paymentId: string) {
     const p = this.db.prepare("SELECT * FROM payments WHERE payment_id = ? AND agent_id = ?").get(paymentId, agentId) as PaymentRow | undefined;
     if (!p) return fail(404, "PAYMENT_NOT_FOUND");

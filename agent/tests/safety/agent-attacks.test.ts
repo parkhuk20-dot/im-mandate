@@ -67,7 +67,7 @@ test("8a 에이전트 소스에는 사용자 경로(세션·위임장 발급·�
   const src = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")).join("\n").replace(/^\s*\/\/.*$/gm, ""); // 주석 제외
   for (const re of [/x-session/i, /demo-session/, /\/devices/, /step-up/, /\/revoke/, /\/anchor/, /["'`]\/mandates/, /["'`]\/wallet/, /["'`]\/step-ups/, /child_process|node:fs|eval\(/])
     assert.doesNotMatch(src, re);
-  assert.deepEqual([...src.matchAll(/this\.gw\("(GET|POST)", [`"]([^`"?$]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort(), ["GET /agent/mandates", "GET /agent/payments/", "GET /agent/wallet", "GET /merchants", "GET /merchants", "POST /payments"]);
+  assert.deepEqual([...src.matchAll(/this\.gw\("(GET|POST)", [`"]([^`"?$]+)/g)].map((m) => `${m[1]} ${m[2]}`).sort(), ["GET /agent/mandates", "GET /agent/payments/", "GET /agent/recent-orders", "GET /agent/wallet", "GET /merchants", "GET /merchants", "POST /payments"]);
 });
 
 test("8b 모델이 가맹점 지시문을 그대로 따라도(10개, 확인 생략) 게이트웨이가 막는다. 한도 안으로 유도되면 단계 상승에서 멈춘다", async () => {

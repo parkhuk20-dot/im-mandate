@@ -114,11 +114,12 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const [base, ...chosen] = request.split(/\.\s*선택:\s*/);
     const wantsOther = chosen.some((c) => /다른 메뉴/.test(c)), confirmed = chosen.some((c) => /^결제하기/.test(c.trim()));
     const pickedText = wantsOther ? "" : chosen.filter((c) => !/^결제하기/.test(c.trim())).join(" ");
-    const plan = orderPlan(`${base!} ${pickedText}`.trim(), allowed, budget);
+    const recent = (await run.recentOrders()).map((o) => o.sku);
+    const plan = orderPlan(`${base!} ${pickedText}`.trim(), allowed, budget, pickedText ? [] : recent); // 고른 뒤에는 고른 것 그대로
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
     if (!plan.best) { run.askUser("다른 메뉴로 고를까요?"); return `${plan.comparison.reason}. 아래에서 다른 메뉴를 고르시거나 예산을 다시 말씀해 주세요.`; }
     if (!pickedText) {
-      const top = orderPlan(base!, allowed, budget).top;
+      const top = orderPlan(base!, allowed, budget, recent).top;
       run.askUser("어느 걸로 주문할까요?");
       return `${plan.pref ? `${plan.pref} ` : ""}추천 메뉴 ${top.length}개예요. 어느 걸로 주문할까요?\n` + top.map((o, i) => `${i + 1}. ${o.store.name} ${o.menu.name} (${won(o.total)} · ${o.eta}분)`).join("\n");
     }
