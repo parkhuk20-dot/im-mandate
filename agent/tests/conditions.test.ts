@@ -42,3 +42,14 @@ test("기한: 모델 날짜가 규칙과 다르면 묻고, 규칙이 못 읽는 
   const vague = merge("곧 낼 거 알려줘", { deadline: { text: "곧", date: "2026-09-22" } });
   assert.deepEqual([vague.deadline, vague.question], [null, null]);
 });
+
+test("충전 기준: '예정 결제에 맞춰'·'최소 N원 남게'는 규칙이, '나갈 돈 모자라지 않게' 같은 말뜻은 모델이(예정 결제 충당만) 채운다", () => {
+  assert.deepEqual([ruleConditions("이번 주 예정 결제에 맞춰 충전해줘", NOW).topupRule, ruleConditions("부족한 만큼 충전해줘", NOW).topupRule], ["cover_upcoming", "cover_upcoming"]);
+  const keep = ruleConditions("잔액이 최소 1만 원 남게 충전해줘", NOW);
+  assert.deepEqual([keep.topupRule, keep.minBalanceKrw], ["keep_min", 10000]);
+  assert.equal(ruleConditions("알아서 충전해줘", NOW).topupRule, null);
+  assert.equal(ruleConditions("3만 원 남았는데 알아서 충전해줘", NOW).topupRule, null); // 지금 잔액 설명은 목표가 아니다
+  assert.equal(ruleConditions("만 원 이상 유지되게 충전해줘", NOW).minBalanceKrw, 10000);
+  assert.equal(merge("다음 주에 돈 모자라지 않게 충전해줘", { topupRule: "cover_upcoming" }).topupRule, "cover_upcoming");
+  assert.equal(merge("알아서 충전해줘", { topupRule: "keep_min" }).topupRule, null); // 최소 잔액은 금액이 필요해 모델 말만으로는 안 된다
+});
