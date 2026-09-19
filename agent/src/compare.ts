@@ -43,15 +43,17 @@ export type OrderOption = { merchantId: string; store: Store; menu: Store["menu"
 
 const DISH_SYNONYMS = [/파스타|스파게티/, /돈가스|돈까스|카츠/, /카레|커리/, /짜장/, /짬뽕/, /초밥|스시/, /햄버거|버거/];
 // recent: 최근 주문한 메뉴 sku(최신 먼저). 같은 메뉴는 크게, 같은 가게는 조금 순위를 내린다(매번 같은 메뉴만 나오지 않게).
-export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number, recent: string[] = []) {
-  const prefDef = CUISINES.find((c) => c.re.test(request)) ?? null, pref = prefDef?.key ?? null;
-  const fast = /빨리|급해|빠른|서둘/.test(request), cheap = /싸게|저렴|아껴/.test(request);
+// hint: 요청 글에서 규칙이 못 찾은 말뜻을 모델이 채운 것(conditions.ts). 규칙이 찾은 것이 먼저다.
+export function orderPlan(request: string, merchants: { merchantId: string; catalog?: any }[], budget: number, recent: string[] = [], hint: { priority?: "cheap" | "fast" | null; cuisine?: string | null } = {}) {
+  const said = CUISINES.find((c) => c.re.test(request)) ?? null, prefDef = said ?? CUISINES.find((c) => c.key === hint.cuisine) ?? null, pref = prefDef?.key ?? null;
+  const fast0 = /빨리|급해|빠른|서둘/.test(request), cheap0 = /싸게|저렴|아껴/.test(request);
+  const fast = fast0 || (!cheap0 && hint.priority === "fast"), cheap = cheap0 || (!fast0 && hint.priority === "cheap");
   const w = fast ? { price: 25, eta: 45, pref: 20, disc: 10 } : cheap ? { price: 65, eta: 5, pref: 20, disc: 10 } : { price: 50, eta: 20, pref: 20, disc: 10 };
   const all: OrderOption[] = merchants.flatMap((v) => ((v.catalog?.stores ?? []) as Store[]).flatMap((s) => s.menu.map((mn) => ({ merchantId: v.merchantId, store: s, menu: mn, total: mn.priceKrw + s.deliveryFeeKrw - s.localCurrencyDiscountKrw, eta: s.etaMin ?? 40 }))));
   const named0 = all.filter((o) => request.includes(o.menu.name)); // 메뉴 이름을 말했으면 그 메뉴가 선호
   const exact = named0.filter((o) => request.includes(o.store.name)), named = exact.length ? exact : named0; // 가게 이름까지 말했으면(선택 버튼) 그 가게의 그 메뉴
   // 음식 종류(중식·일식…)를 말했으면 그 업종, 요리 이름(초밥·짜장…)을 말했으면 그 요리(동의어 포함)만 선호로 본다
-  const word = prefDef ? request.match(prefDef.re)![0] : null;
+  const word = said ? request.match(said.re)![0] : null; // 모델이 채운 종류는 업종으로만 본다(요리 이름 아님)
   const dish = word && !/^(중식|중국|중화|한식|일식|양식|세계요리|분식|베트남|인도|태국|면\s?요리|면류)$/.test(word) ? new RegExp(DISH_SYNONYMS.find((g) => g.test(word))?.source ?? word) : null;
   const wants = (o: OrderOption) => (named.length ? named.includes(o) : dish ? dish.test(o.menu.name) : prefDef ? o.store.cuisine === prefDef.key || prefDef.re.test(o.menu.name) : true);
   const within = all.filter((o) => o.total <= budget);
@@ -92,25 +94,42 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
 
 // ---------- 과태료·공과금: 납부기한 + 감면 여부 + 금액 + 잔액 ----------
 type Bill = { billId: string; title: string; amountKrw: number; reducedAmountKrw: number | null; reducedUntil: string | null; discountBasis?: string | null; dueDate: string; status: string; payableNowKrw: number };
+// 고지서별 AI 판단(규칙). 감경 여부와 납부기한으로 세 가지로 나눈다.
+//  지금 납부 추천: 감경 기한 안(지금 내면 줄어듦) 또는 감경 없이 납부기한 7일 이내
+//  사용자 확인 필요: 감경 기간이 이미 끝나 원래 금액만 낼 수 있음(지금 낼지 사람이 정한다)
+//  지금 낼 필요 없음: 감경이 없고 납부기한이 7일보다 많이 남음(기한 가까이 내도 손해 없음)
+export type BillVerdict = { kind: "pay_now" | "confirm" | "not_needed"; label: string; why: string };
+export const BILL_URGENT_DAYS = 7;
+export function billVerdict(b: Bill, now: string): BillVerdict {
+  const days = (iso: string) => Math.ceil((Date.parse(iso) - Date.parse(now)) / 86400e3);
+  const reducing = b.reducedAmountKrw !== null && b.reducedUntil !== null && b.payableNowKrw === b.reducedAmountKrw;
+  if (reducing) return { kind: "pay_now", label: "지금 납부 추천", why: `${md(b.reducedUntil!)}까지 내면 ${won(b.amountKrw - b.reducedAmountKrw!)} 감경, ${days(b.reducedUntil!)}일 남음` };
+  if (b.reducedAmountKrw !== null && b.reducedUntil !== null) return { kind: "confirm", label: "사용자 확인 필요", why: `감경 기간이 ${md(b.reducedUntil)}에 끝나 원래 금액 ${won(b.amountKrw)}` };
+  if (days(b.dueDate) <= BILL_URGENT_DAYS) return { kind: "pay_now", label: "지금 납부 추천", why: `납부기한 ${md(b.dueDate)}, ${days(b.dueDate)}일 남음` };
+  return { kind: "not_needed", label: "지금 낼 필요 없음", why: `감경 없음, ${md(b.dueDate)}까지 내면 됨` };
+}
+const VERDICT_RANK = { pay_now: 0, confirm: 1, not_needed: 2 } as const;
 export function billPlan(request: string, bills: Bill[], now: string) {
   const only = /과태료/.test(request) ? /과태료/ : /수수료/.test(request) ? /수수료/ : null;
   const days = (iso: string) => Math.ceil((Date.parse(iso) - Date.parse(now)) / 86400e3);
   const key = (b: Bill) => Date.parse(b.reducedUntil && b.payableNowKrw === b.reducedAmountKrw ? b.reducedUntil : b.dueDate);
-  const sorted = [...bills].sort((a, b) => (a.status === "UNPAID" ? 0 : 1) - (b.status === "UNPAID" ? 0 : 1) || key(a) - key(b));
+  // 미납 먼저, 그다음 판단(지금 납부 추천 → 확인 필요 → 지금 낼 필요 없음), 같은 판단 안에서는 기한이 가까운 순
+  const sorted = [...bills].sort((a, b) => (a.status === "UNPAID" ? 0 : 1) - (b.status === "UNPAID" ? 0 : 1) || VERDICT_RANK[billVerdict(a, now).kind] - VERDICT_RANK[billVerdict(b, now).kind] || key(a) - key(b));
   const pickIdx = sorted.findIndex((b) => b.status === "UNPAID" && (!only || only.test(b.title)));
   const rows = sorted.map((b) => ({
     label: b.title,
-    cells: [won(b.amountKrw), b.status === "PAID" ? "납부함" : won(b.payableNowKrw), b.reducedAmountKrw !== null && b.reducedUntil ? `${md(b.reducedUntil)}까지 -${won(b.amountKrw - b.reducedAmountKrw)}` : "없음", `${md(b.dueDate)} (D-${days(b.dueDate)})`],
+    cells: [won(b.amountKrw), b.status === "PAID" ? "납부함" : won(b.payableNowKrw), b.reducedAmountKrw !== null && b.reducedUntil ? `${md(b.reducedUntil)}까지 -${won(b.amountKrw - b.reducedAmountKrw)}${days(b.reducedUntil) < 0 ? "(끝남)" : ""}` : "없음", `${md(b.dueDate)} (D-${days(b.dueDate)})`, b.status === "PAID" ? "-" : billVerdict(b, now).label],
     ...(b.status === "PAID" ? { note: "이미 냄" } : {}),
   }));
   const p = pickIdx >= 0 ? sorted[pickIdx]! : null;
   const saving = p && p.reducedAmountKrw !== null && p.payableNowKrw === p.reducedAmountKrw ? p.amountKrw - p.reducedAmountKrw : 0;
   const reason = !p ? "지금 낼 고지서가 없어요"
+    : billVerdict(p, now).kind !== "pay_now" ? `${p.title}: ${billVerdict(p, now).label} — ${billVerdict(p, now).why}`
     : saving ? `${p.title}: 감면 기한이 ${days(p.reducedUntil!)}일 남아 지금 내면 ${won(saving)} 줄어듦 → 먼저 납부${p.discountBasis ? ` · 근거: ${p.discountBasis}` : ""}`
     : `${p.title}: 납부기한 D-${days(p.dueDate)} → ${won(p.payableNowKrw)} 납부`;
   const comparison: Comparison = {
-    kind: "bill", title: `고지서 ${bills.length}건 확인`, criteria: ["납부기한", "감면 여부", "금액", "잔액"], weights: null,
-    columns: ["원래 금액", "지금 내면", "감면", "납부기한"], rows, pick: pickIdx >= 0 ? pickIdx : null, reason, inputs: null, basis: null,
+    kind: "bill", title: `고지서 ${bills.length}건 확인`, criteria: ["납부기한", "감면 여부", "금액", "잔액"], weights: "판단: 감경 기한 안이거나 기한 7일 이내 → 지금 납부 추천 · 감경 기간 끝남 → 사용자 확인 필요 · 그 밖 → 지금 낼 필요 없음",
+    columns: ["원래 금액", "지금 내면", "감면", "납부기한", "판단"], rows, pick: pickIdx >= 0 ? pickIdx : null, reason, inputs: null, basis: null,
   };
   return { bill: p, comparison, saving };
 }
