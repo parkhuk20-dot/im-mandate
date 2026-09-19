@@ -153,3 +153,19 @@ test("Claude 모드 결제 차단: 결제하라고 하지 않은 요청이면 �
     assert.equal((await w.user("GET", "/payments")).body.payments.length, 0); // 은행에는 아무 요청도 없다
   } finally { await w.close(); }
 });
+
+test("6차 K1: 결제하라는 말이 없으면 모의 모드에서도 결제하지 않는다(과태료 얼마야? 등)", async () => {
+  const w = await world();
+  try {
+    await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    const before = await w.wallet();
+    for (const q of ["과태료 얼마야?", "증명서 수수료 얼마야?", "과태료 내야 할까?"]) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
+      assert.match(r.message, /낼까요\?/, q);
+    }
+    assert.deepEqual(await w.wallet(), before);
+    assert.match((await runAgent(w.env, "과태료 얼마야?. 선택: 내지 않음", "mock")).message, /내지 않을게요/);
+    assert.equal(payOf(await runAgent(w.env, "과태료 얼마야?. 선택: 주정차 위반 과태료", "mock"))?.decision, "APPROVED"); // 고르면 낸다
+  } finally { await w.close(); }
+});

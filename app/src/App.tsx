@@ -322,7 +322,7 @@ function StepUpSheet({ s, device, onClose }: { s: StepUp; device: DeviceKey; onC
       <div className="sheet">
         <h2>이 결제를 허락할까요?</h2>
         <div className="row"><div className="stack"><span className="small muted">받는 곳</span><span className="payee">{s.challenge.merchantName}</span></div><ImAvatar size={48} /></div>
-        <div className="stack"><span className="small muted">금액</span><span className="big-amount amount">{won(s.challenge.totalKrw)}</span>{s.challenge.creditKrw !== null && <span className="small muted">모의 지역화폐 {won(s.challenge.creditKrw)} 충전</span>}</div>
+        <div className="stack"><span className="small muted">금액</span><span className="big-amount amount">{won(s.challenge.totalKrw)}</span>{s.challenge.creditKrw !== null && <span className="small muted">모의 지역화폐 {won(s.challenge.creditKrw)} 충전</span>}<span className="small muted">결제 수단: {s.cart.action === "order" && s.cart.payWith !== "account" ? "모의 지역화폐" : "모의 연결계좌"}</span></div>
         <Card className="cashback-card">
           {s.cart.items.map((i, k) => <div className="kv" key={k}><span className="k">{i.name} × {i.qty}</span><span className="v amount">{won(i.unitPriceKrw * i.qty)}</span></div>)}
           {s.cart.fees.map((f, k) => <div className="kv" key={k}><span className="k">{f.name}</span><span className="v amount">{won(f.amountKrw)}</span></div>)}

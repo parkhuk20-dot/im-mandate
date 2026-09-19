@@ -108,9 +108,17 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
       return (saving ? `${md(b.reducedUntil)}까지 내면 ${won(saving)} 줄어들어서 지금 ` : "") + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`, b.payableNowKrw));
     };
     // 고른 것: "N개 모두 납부하기" 또는 고지서 이름
-    if (/모두 납부/.test(last)) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); }
+    if (/내지 않음/.test(last)) return "내지 않을게요.";
+    if (/모두 납부/.test(last)) { // 목록에서 보여 준 대로 2건일 때만(그사이 고지서가 늘었으면 다시 보여 준다)
+      if (cands.length === 2) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); }
+    }
     const chosenBill = last ? cands.find((b) => last.includes(b.title)) : undefined;
     if (chosenBill) return await payBill(chosenBill);
+    if (cands.length === 1 && !run.allowPayment) {
+      run.askUser("낼까요?");
+      const b = cands[0];
+      return `${b.title}는 지금 ${won(b.payableNowKrw)}이에요${b.reducedAmountKrw !== null && b.payableNowKrw === b.reducedAmountKrw ? `(${md(b.reducedUntil)}까지 감면, 원래 ${won(b.amountKrw)})` : ""}. 낼까요?\n1. ${b.title} (${won(b.payableNowKrw)})\n2. 내지 않음`;
+    }
     if (cands.length === 1) { run.comparison = { ...plan.comparison, basis: basisOf(pick(x, "pay_bill"), "납부") + " · 납부 계좌 잔액은 은행이 결제할 때 확인(AI는 계좌 잔액을 보지 않음)" }; return await payBill(cands[0]); }
     // 여러 건이면 목록을 보여 주고 고르게 한다. 2건이면 "2개 모두 납부하기"도(3건 이상이면 목록만)
     run.comparison = { ...plan.comparison, basis: basisOf(pick(x, "pay_bill"), "납부") + " · 납부 계좌 잔액은 은행이 결제할 때 확인(AI는 계좌 잔액을 보지 않음)" };
@@ -274,7 +282,7 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   const run = new AgentRun(env), meta: { model?: string } = {};
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
-  if (mode === "claude") run.allowPayment = paymentAsked(request);
+  run.allowPayment = paymentAsked(request); // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
   const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
   try { message = byRules ? await runMock(run, request) : await runModel(run, request, undefined, meta); }

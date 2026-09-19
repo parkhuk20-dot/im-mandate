@@ -144,7 +144,10 @@ export class Gateway {
   }
   // 이 에이전트가 최근 결제한 배달 주문 5건(메뉴 sku·이름·시각). 같은 메뉴만 추천하지 않게 추천 순위에 쓴다. 금액·주소는 주지 않는다.
   agentRecentOrders(agentId: string) {
-    const rows = this.db.prepare("SELECT cart, created_at FROM payments WHERE agent_id = ? AND status = 'APPROVED' ORDER BY created_at DESC, rowid DESC LIMIT 20").all(agentId) as { cart: string; created_at: string }[];
+    // 이 에이전트가 지금 맡고 있는 위임자(가장 최근 ACTIVE 위임장의 위임자)의 주문만. 한 에이전트가 여러 위임자를 맡아도 남의 메뉴가 섞이지 않는다
+    const who = this.db.prepare("SELECT principal_id FROM mandates WHERE agent_id = ? AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1").get(agentId) as { principal_id: string } | undefined;
+    if (!who) return [];
+    const rows = this.db.prepare("SELECT cart, created_at FROM payments WHERE agent_id = ? AND principal_id = ? AND status = 'APPROVED' ORDER BY created_at DESC, rowid DESC LIMIT 20").all(agentId, who.principal_id) as { cart: string; created_at: string }[];
     return rows.map((r) => ({ cart: JSON.parse(r.cart) as CartMandate, at: r.created_at })).filter((r) => r.cart.action === "order").slice(0, 5)
       .map((r) => ({ merchantId: r.cart.merchantId, sku: r.cart.items[0]?.sku ?? "", name: r.cart.items[0]?.name ?? "", at: r.at }));
   }
