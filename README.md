@@ -128,7 +128,7 @@ node scripts/fetch-daegu-food.ts && node scripts/build-daegu-stores.ts
 | `app/` | 사용자 앱(React 19 · TypeScript · Vite) |
 | `api/` | 배포용 서버(방문자별 공간, Redis 저장, 심사용 모델 중계 `llm.ts`) |
 | `scripts/` | `demo.sh`(시연 환경), `tamper-demo.ts`(은행 DB 변조 시연), `fetch-daegu-food.ts`·`build-daegu-stores.ts`(공공데이터) |
-| `docs/` | 명세·제안서·시연 대본·예상 질문·조사·검토 |
+| `docs/` | 명세·제안서·연동안·조사 자료·안전 검토 |
 
 배포본은 블록체인 대신 앵커 파일을 쓰고, 기록은 Upstash Redis에 방문 브라우저별로 7일 보관합니다. **정본 시연은 로컬 실행**입니다(로컬 EVM + Claude 모드).
 
