@@ -99,7 +99,7 @@ button { font-family: inherit; }
 .user-select { background: rgba(255,255,255,.74); color: var(--ink); border: 0; border-radius: 999px; font-size: 12px; font-weight: 750; padding: 9px 12px; max-width: 116px; }
 
 .content { flex: 1; padding: 20px 24px; padding-bottom: 112px; }
-.appbar.brand + .content { background: linear-gradient(var(--mint-bg) 0 338px, var(--bg) 338px); padding-top: 4px; }
+.appbar.brand + .content { background: linear-gradient(var(--mint-bg) 0 244px, var(--bg) 244px); padding-top: 4px; }
 
 /* 카드 */
 .card {
@@ -440,3 +440,4 @@ button { color: inherit; }
 .tile-add { align-items: center; justify-content: center; cursor: pointer; border: 1.5px dashed var(--brand); background: var(--brand-tint2); box-shadow: none; font: inherit; }
 .tile-plus { font-size: 34px; line-height: 1; color: var(--brand); font-weight: 300; }
 .back-link { background: none; border: 0; padding: 2px 0 10px; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.chip.active { background: var(--brand); border-color: var(--brand); color: #fff; }

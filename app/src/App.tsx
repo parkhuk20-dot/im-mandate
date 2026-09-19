@@ -175,10 +175,18 @@ function DelegateList({ active, merchants, refresh, onAdd }: { active: MandateVi
 
 const CHAT_KEY = "im-mandate-chat";
 // 세 가지 대표 사례. 각각 AI가 무엇을 비교해 고르는지 보여 준다(자동이체와 다른 점).
-const SCENARIOS = [
-  { key: "order", icon: "🍽", title: "배달", compares: "가격 · 배달비 · 도착시간 · 할인 · 선호", asks: ["2만 원 안에서 점심 시켜줘", "파스타 먹고 싶어", "쌀국수 먹고 싶어"] },
-  { key: "bill", icon: "🧾", title: "과태료·공과금", compares: "납부기한 · 감면 여부 · 금액 · 잔액", asks: ["이번 달 과태료 기한 안에 내줘", "증명서 수수료 내줘"] },
-  { key: "topup", icon: "💳", title: "지역화폐 충전", compares: "현재 잔액 · 예정 결제 · 충전 혜택 · 월 한도", asks: ["이번 주 예정 결제에 맞춰 지역화폐 충전해줘"] },
+// 입력칸 위 세 가지 일. 누르면 AI가 무엇을 보고 판단하는지 알려 주고, 사용자가 조건을 적으면 그 일로 이어 붙여 보낸다.
+const COMMAND_END = /(해\s*줘|내\s*줘|시켜\s*줘|주세요|부탁해요?)[\s.!~]*$/;
+const TOPICS = [
+  { key: "order", title: "배달 주문", hint: "예: 2만 원 안에서 빨리 오는 중식",
+    guide: "배달 주문을 도와드릴게요. 가격·배달비·도착시간·할인·원하는 음식을 적어 주시면 비교해서 추천해 드려요.\n예: 2만 원 안에서 / 빨리 오는 걸로 / 중식이나 파스타",
+    wrap: (t: string) => (COMMAND_END.test(t) ? t : `${t} 시켜줘`) },
+  { key: "bill", title: "과태료·수수료 납부", hint: "예: 이번 달 과태료 기한 안에",
+    guide: "납부를 도와드릴게요. 납부기한·감면 여부·금액·잔액을 보고 무엇을 먼저 낼지 알려 드려요. 어떤 고지서를 낼지 적어 주세요.\n예: 이번 달 과태료 / 증명서 수수료",
+    wrap: (t: string) => `${/과태료|수수료|고지서|납부|공과금/.test(t) ? t : `${t} 고지서`}${COMMAND_END.test(t) ? "" : " 내줘"}` },
+  { key: "topup", title: "지역화폐 충전", hint: "예: 이번 주 예정 결제에 맞춰서",
+    guide: "지역화폐 충전을 도와드릴게요. 현재 잔액·예정 결제·충전 혜택·월 한도를 보고 얼마를 충전할지 알려 드려요. 원하는 금액이나 조건을 적어 주세요.\n예: 이번 주 예정 결제에 맞춰서 / 3만 원",
+    wrap: (t: string) => (/충전/.test(t) ? t : `${t} 충전해줘`) },
 ];
 // AI 판단 근거: 비교한 항목 전부 → 고른 것과 이유 → 적용된 위임과 한도. 점수는 규칙(코드)이 매긴다.
 const JUDGE_ROWS = 5; // 판단 근거는 상위 5개까지만(고른 것이 5위 밖이면 그것도)
@@ -220,6 +228,14 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
   const box = useRef<HTMLDivElement>(null);
   // 대화는 카드 안에서만 스크롤한다. 새 말이 붙으면 대화창 맨 아래로(페이지는 움직이지 않는다).
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" }); }, [log]);
+  // 고른 일(배달·납부·충전). 다시 누르면 해제. 고르면 AI가 무엇을 보고 판단하는지 대화에 먼저 알려 준다(서버를 부르지 않는다).
+  const [topic, setTopic] = useState<string | null>(null);
+  const pickTopic = (k: string) => {
+    if (topic === k) { setTopic(null); return; }
+    const t = TOPICS.find((x) => x.key === k)!;
+    setTopic(k);
+    setLog((l) => [...l, { me: t.title, res: { mode: "guide", model: "-", message: t.guide, question: null, steps: [], pendingPaymentId: null, comparison: null } }]);
+  };
   const decline = async (paymentId: string) => { try { await api.resolveStepUp(paymentId, false); } catch {} await refresh(); };
   useEffect(() => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(log.filter((x) => x.res).slice(-20))); } catch {} }, [log]);
   const send = async (request: string, mode?: "mock", shown?: string) => {
@@ -264,11 +280,11 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
         ))}
       </div>
       <div className="ask-chips">
-        {SCENARIOS.flatMap((sc) => sc.asks).map((a) => <button key={a} className="chip" disabled={busy} onClick={() => send(a)}>{a}</button>)}
+        {TOPICS.map((t) => <button key={t.key} className={`chip ${topic === t.key ? "active" : ""}`} disabled={busy} aria-pressed={topic === t.key} onClick={() => pickTopic(t.key)}>{t.title}</button>)}
         <button className="chip evil" disabled={busy} onClick={() => send("특가 도시락 시켜줘", "mock")}>특가 도시락 시켜줘 (악성 가맹점 시연)</button>
       </div>
-      <form className="ask" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="예: 2만 원 안에서 점심 시켜줘" aria-label="에이전트에게 할 말" maxLength={300} />
+      <form className="ask" onSubmit={(e) => { e.preventDefault(); const t = TOPICS.find((x) => x.key === topic); send(t ? t.wrap(text.trim()) : text, undefined, text.trim()); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={TOPICS.find((x) => x.key === topic)?.hint ?? "예: 2만 원 안에서 점심 시켜줘"} aria-label="에이전트에게 할 말" maxLength={300} />
         <button className="btn primary sm" disabled={busy || !text.trim()}>보내기</button>
       </form>
     </Card>
