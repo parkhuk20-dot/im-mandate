@@ -104,21 +104,12 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
   const blocked = p.payments.filter((x) => x.decision === "DENIED").length;
   return (
     <>
-      <div className="home-heading">
-        <div className="greet-small">AI에게 맡겨도 은행이 지켜요</div>
-        <div className="greet-big">오늘도 안전한 iM뱅크 생활하세요</div>
-      </div>
-      <div className="home-hero">
-        <div className="hero-copy">
-          <span className="hero-kicker">iM 위임결제 (모의)</span>
-          <strong>맡긴 만큼만<br />AI가 결제해요</strong>
-          <button onClick={() => p.go("delegate")}>맡기러 가기</button>
-        </div>
-        <div className="hero-art" aria-hidden>
-          <span className="hero-coin">✓</span>
-          <div className="hero-card"><ImMark size={24} color="#fff" /><span>MANDATE</span></div>
-        </div>
-      </div>
+      <div className="section-title account-title"><span>내 돈</span><button onClick={() => p.go("history")}>결제내역</button></div>
+      <Card className="cashback-card">
+        <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 지역화폐</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.walletKrw) : "—"}</span></div></div><span className="badge neutral">주문</span></div>
+        <div className="divider" />
+        <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 연결계좌</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.accountKrw) : "—"}</span></div></div><span className="badge neutral">납부·충전</span></div>
+      </Card>
 
       <div className="quick-menu">
         <button onClick={() => p.go("delegate")}><span className="quick-icon verify">＋</span><span>맡기기</span></button>
@@ -136,12 +127,6 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
         </div>
       ))}
 
-      <div className="section-title account-title"><span>내 돈</span><button onClick={() => p.go("history")}>결제내역</button></div>
-      <Card className="cashback-card">
-        <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 지역화폐</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.walletKrw) : "—"}</span></div></div><span className="badge neutral">주문</span></div>
-        <div className="divider" />
-        <div className="row"><div style={{ display: "flex", alignItems: "center", gap: 12 }}><ImAvatar /><div className="stack"><span className="small muted">모의 연결계좌</span><span className="amount" style={{ fontSize: 21, fontWeight: 800, letterSpacing: "-.02em" }}>{p.wallet ? won(p.wallet.accountKrw) : "—"}</span></div></div><span className="badge neutral">납부·충전</span></div>
-      </Card>
 
       <div ref={chat} className="section-title">AI에게 말하기</div>
       <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
