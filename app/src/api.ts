@@ -35,7 +35,7 @@ async function call<T>(base: string, method: string, path: string, body?: unknow
 export type SignedMandate = MandateCore & { hash: string; userSignature: Signature };
 export type MandateView = { mandate: SignedMandate; status: "ACTIVE" | "REVOKED"; revokedAt: string | null; usedThisMonthKrw: number };
 export type Challenge = { type: string; paymentId: string; mandateId: string; merchantId: string; merchantName: string; totalKrw: number; creditKrw: number | null; cartHash: string; reasons: string[]; nonce: string; expiresAt: string };
-export type CartView = { items: { name: string; unitPriceKrw: number; qty: number }[]; fees: { name: string; amountKrw: number }[]; discountKrw: number; totalKrw: number };
+export type CartView = { action: "order" | "topup" | "pay_bill"; payWith?: "local_currency" | "account"; items: { name: string; unitPriceKrw: number; qty: number }[]; fees: { name: string; amountKrw: number }[]; discountKrw: number; totalKrw: number };
 export type StepUp = { challenge: Challenge; challengeHash: string; cart: CartView };
 export type Payment = { paymentId: string; mandateId: string; merchantId: string; merchantName: string | null; totalKrw: number; decision: "APPROVED" | "DENIED" | "STEP_UP_REQUIRED"; reason: string | null; createdAt: string };
 export type AgentStep = { tool: string; args: Record<string, unknown>; result: Record<string, unknown>; at: string };
