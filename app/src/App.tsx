@@ -283,7 +283,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
         {TOPICS.map((t) => <button key={t.key} className={`chip ${topic === t.key ? "active" : ""}`} disabled={busy} aria-pressed={topic === t.key} onClick={() => pickTopic(t.key)}>{t.title}</button>)}
       </div>
       <form className="ask" onSubmit={(e) => { e.preventDefault(); const t = TOPICS.find((x) => x.key === topic); send(t ? t.wrap(text.trim()) : text, undefined, text.trim()); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={TOPICS.find((x) => x.key === topic)?.hint ?? "예: 2만 원 안에서 점심 시켜줘"} aria-label="에이전트에게 할 말" maxLength={300} />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={TOPICS.find((x) => x.key === topic)?.hint ?? "위에서 할 일을 고르거나 바로 적어 주세요"} aria-label="에이전트에게 할 말" maxLength={300} />
         <button className="btn primary sm" disabled={busy || !text.trim()}>보내기</button>
       </form>
     </Card>
