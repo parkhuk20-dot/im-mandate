@@ -35,6 +35,6 @@ export async function explain(c: Comparison, client?: Pick<Anthropic, "messages"
       messages: [{ role: "user", content: JSON.stringify({ factors: c.factors }) }],
     }, { signal: AbortSignal.timeout(6000), maxRetries: 0 }); // 실측 약 3초(copa 중계). 넘기면 규칙 설명
     const text = r.content.map((x) => (x.type === "text" ? x.text : "")).join("").trim();
-    return explanationOk(text, c) ? { text: fill(text, c), by: "model" } : { text: rule, by: "rule" };
-  } catch { return { text: rule, by: "rule" }; }
+    return explanationOk(text, c) ? { text: fill(text, c), by: "model" } : { text: rule, by: "rule", fallback: "check" }; // fallback: 왜 규칙 설명인지(화면에는 안 보임)
+  } catch (e) { console.error("[explain] 모델 설명 실패:", (e as { name?: string }).name ?? "error"); return { text: rule, by: "rule", fallback: "error" }; }
 }

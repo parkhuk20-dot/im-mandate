@@ -17,7 +17,7 @@ export type Comparison = {
   factors?: string[];       // 이 결정에 영향을 준 것(규칙이 만든 문장). 설명(explain.ts)의 유일한 입력. 가게·메뉴·고지서 이름은 {pick}으로 둔다(가맹점 글이 모델에 가지 않게)
   pickName?: string;        // {pick} 자리에 화면에서만 넣을 이름
   pickMerchantId?: string;  // 고른 것의 가맹점(지시문 표시 가게면 모델 설명을 쓰지 않는다)
-  explanation?: { text: string; by: "model" | "rule" } | null; // 사람 말 설명. 모델은 factors·reason만 보고 쓰고, 입력에 없는 숫자를 쓰면 버린다
+  explanation?: { text: string; by: "model" | "rule"; fallback?: "check" | "error" } | null; // 사람 말 설명. 모델은 factors·reason만 보고 쓰고, 입력에 없는 숫자를 쓰면 버린다
 };
 
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
