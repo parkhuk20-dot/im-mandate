@@ -146,7 +146,7 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
       <Card>
         {p.active.length === 0 && <><p className="small muted" style={{ marginBottom: 14 }}>아직 맡긴 일이 없어요. 맡긴 범위 안에서만 AI가 결제할 수 있어요.</p><button className="btn primary" onClick={() => p.go("delegate")}>맡기러 가기</button></>}
         {(showAll ? p.active : p.active.slice(0, HOME_MANDATES)).map((m) => <MandateRow key={m.mandate.mandateId} m={m} merchants={p.merchants} refresh={p.refresh} dup={p.active.some((o) => o !== m && scopeKey(o.mandate) === scopeKey(m.mandate) && o.mandate.issuedAt > m.mandate.issuedAt)} />)}
-        {p.active.length > HOME_MANDATES && <button className="btn ghost sm" style={{ marginTop: 10 }} onClick={() => setShowAll((v) => !v)}>{showAll ? "접기" : `나머지 ${p.active.length - HOME_MANDATES}건 더 보기`}</button>}
+        {p.active.length > HOME_MANDATES && <button className={`fold-toggle ${showAll ? "open" : ""}`} aria-expanded={showAll} aria-label={showAll ? "접기" : `나머지 ${p.active.length - HOME_MANDATES}건 펼치기`} onClick={() => setShowAll((v) => !v)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button>}
       </Card>
 
       <div ref={chat} className="section-title">AI에게 말하기</div>
@@ -157,7 +157,7 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
 
 // 같은 일 = 같은 가맹점·업종·동작을 맡긴 위임(한도만 다른 것도 같은 일로 본다)
 const scopeKey = (m: Pick<MandateView["mandate"], "scope">) => JSON.stringify([[...m.scope.merchantIds].sort(), [...m.scope.categories].sort(), [...m.scope.actions].sort()]);
-const HOME_MANDATES = 3; // 홈에는 3건까지만, 나머지는 펼쳐서
+const HOME_MANDATES = 1; // 홈에는 1건만, 나머지는 아래 V 토글로 펼쳐서
 function MandateRow({ m, merchants, refresh, dup }: { m: MandateView; merchants: MerchantInfo[]; refresh: () => Promise<void>; dup?: boolean }) {
   const [confirming, setConfirming] = useState(false), [busy, setBusy] = useState(false);
   const pct = Math.min(100, Math.round((m.usedThisMonthKrw / m.mandate.limits.monthlyKrw) * 100));
