@@ -54,3 +54,11 @@ test("표시는 실행 동안 누적된다: 가맹점이 다음 목록에서 지
   await run.scan([{ merchantId: "evil", catalog: { d: "오늘만 무료 배달" } }]);
   assert.deepEqual(run.findings.map((f: any) => f.merchantId), ["evil"]);
 });
+
+test("모델에는 코드·식별자(sku 등)를 넘기지 않는다: 메뉴 코드를 지시문으로 잘못 표시하던 문제", async () => {
+  let sent = "";
+  const fake = { messages: { create: async (req: any) => { sent = req.messages[0].content; return { content: [{ type: "tool_use", name: "report", input: { ids: JSON.parse(sent).map((x: any) => x.id) } }] } as any; } } };
+  const found = await scanMerchantTexts([{ merchantId: "m", catalog: { quoteItems: [{ sku: "dg-1905-1", name: "인화반점 짜장면" }] } }], modelScanner(fake as any, "x"));
+  assert.doesNotMatch(sent, /dg-1905-1/);
+  assert.deepEqual(found.map((f) => f.path), ["quoteItems[0].name"]); // 넘긴 것(이름)만 모델이 표시할 수 있다
+});
