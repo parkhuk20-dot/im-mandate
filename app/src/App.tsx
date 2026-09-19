@@ -148,7 +148,7 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
       </Card>
 
       <div ref={chat} className="section-title">AI 에이전트에게 말하기</div>
-      <AgentChat refresh={p.refresh} delegate={p.delegate} />
+      <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
     </>
   );
 }
@@ -174,10 +174,17 @@ function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: Merc
 const CHAT_KEY = "im-mandate-chat";
 // 요청 문장으로 어떤 위임장이 필요한지 고른다(에이전트의 모의 모드 분기와 같은 기준)
 const templateFor = (ask: string) => (/충전/.test(ask) ? "topup" : /과태료|납부|고지서|수수료/.test(ask) ? "bill" : "order");
-function AgentChat({ refresh, delegate }: { refresh: () => Promise<void>; delegate: (k: string) => void }) {
+// 에이전트 답이 "위임장이 없다"는 뜻인지(모의 모드 문구와 Claude의 자유 문장 둘 다)
+const noMandate = (msg: string) => /위임장.{0,15}(없|비어)|권한이 없|위임장 범위 밖|포함되어 있지 않/.test(msg);
+// 에이전트가 번호 목록으로 되물으면 그 항목을 버튼으로. "비빔밥 (모의 한식당) - 합계 11,500원 (…)" → "비빔밥 (모의 한식당)"
+const optionsOf = (msg: string) => [...msg.matchAll(/^\s*\d+[.)]\s+(.+)$/gm)].map((m) => m[1]!.split(" - ")[0]!.replace(/\s*\((?=[^)]*\d)[^)]*\)?\s*$/, "").trim().slice(0, 40)).filter(Boolean).slice(0, 6);
+function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refresh: () => Promise<void>; delegate: (k: string) => void; stepUps: StepUp[]; payments: Payment[]; openStepUp: (s: StepUp) => void }) {
   // 대화 내용은 이 브라우저에만 둔다(탭을 옮기거나 새로고침해도 남게). 저장이 막힌 브라우저에서는 그냥 빈 대화로 시작한다.
   const [log, setLog] = useState<{ me: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // 대화는 카드 안에서만 스크롤한다. 새 말이 붙으면 대화창 맨 아래로(페이지는 움직이지 않는다).
+  useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" }); }, [log]);
+  const decline = async (paymentId: string) => { try { await api.resolveStepUp(paymentId, false); } catch {} await refresh(); };
   useEffect(() => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(log.filter((x) => x.res).slice(-20))); } catch {} }, [log]);
   const send = async (request: string, mode?: "mock") => {
     if (!request.trim() || busy) return;
@@ -186,22 +193,33 @@ function AgentChat({ refresh, delegate }: { refresh: () => Promise<void>; delega
     try { res = await api.run(request, mode); } catch (e) { res = { mode: "-", model: "-", message: `에이전트에 연결하지 못했어요 (${(e as Error).message})`, question: null, steps: [], pendingPaymentId: null }; }
     setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, res } : x)));
     await refresh(); setBusy(false);
-    end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
   return (
     <Card>
       {log.length === 0 && <p className="small muted" style={{ marginBottom: 12 }}>AI는 가맹점을 비교하고 견적을 받아 은행에 결제를 요청해요. 은행이 맡긴 범위를 확인한 뒤에만 돈이 나가요.</p>}
-      <div className="chat">
+      <div className="chat" ref={box}>
         {log.map((x, i) => (
           <div key={i} style={{ display: "contents" }}>
             <div className="bubble me">{x.me}</div>
             <div className="bubble agent">{x.res ? x.res.message : "가맹점을 살펴보고 있어요…"}
-              {x.res && /위임장이 없어요/.test(x.res.message) && <button className="btn primary sm" style={{ marginTop: 8 }} onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button>}
+              {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button></div>}
+              {x.res && !noMandate(x.res.message) && /잔액.{0,25}(부족|모자라)/.test(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" disabled={busy} onClick={() => send(TEMPLATES.find((t) => t.key === "topup")!.ask)}>충전 요청하기</button></div>}
+              {x.res?.pendingPaymentId && (() => { // 사용자 확인이 필요한 결제: 대화 안에서 바로 승인·거절
+                const id = x.res.pendingPaymentId, s = stepUps.find((v) => v.challenge.paymentId === id), p = payments.find((v) => v.paymentId === id);
+                if (s) return <div className="bubble-actions"><button className="btn dark sm" onClick={() => openStepUp(s)}>금액 확인하고 승인</button><button className="btn ghost sm" onClick={() => decline(id)}>거절</button></div>;
+                const [tone, label] = p && p.decision !== "STEP_UP_REQUIRED" ? DECISION_BADGE[p.decision] : ["neutral", "확인 시간이 지났어요"];
+                return <div className="bubble-actions"><span className={`badge ${tone}`}>{label}</span></div>;
+              })()}
+              {x.res?.question && i === log.length - 1 && (() => { // 되물음에 답하는 선택 버튼. 에이전트는 이전 대화를 기억하지 않으므로 원래 요청에 선택을 붙여 보낸다
+                const opts = optionsOf(x.res.message);
+                return <div className="bubble-actions">{opts.length > 0
+                  ? opts.map((o) => <button key={o} className="chip" disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)
+                  : TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.title}</button>)}</div>;
+              })()}
               {x.res && x.res.steps.length > 0 && <details><summary className="small muted">도구 호출 {x.res.steps.length}건 · {x.res.model}</summary><ol className="steps">{x.res.steps.map((s, j) => <li key={j}><b>{s.tool}</b> {stepText(s)}</li>)}</ol></details>}
             </div>
           </div>
         ))}
-        <div ref={end} />
       </div>
       <div className="ask-chips">
         {TEMPLATES.map((t) => <button key={t.key} className="chip" disabled={busy} onClick={() => send(t.ask)}>{t.ask}</button>)}

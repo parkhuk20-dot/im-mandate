@@ -333,7 +333,9 @@ button { color: inherit; }
 .alert.err h3 { color: var(--warn); }
 
 /* 에이전트 대화 */
-.chat { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.chat { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; max-height: min(420px, 55vh); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.chat:empty { display: none; }
+.bubble-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .bubble { border-radius: 18px; padding: 13px 15px; font-size: 15px; line-height: 1.55; }
 .bubble.me { background: var(--brand); color: #fff; align-self: flex-end; max-width: 85%; border-bottom-right-radius: 6px; }
 .bubble.agent { background: #edf1f0; align-self: flex-start; max-width: 92%; border-bottom-left-radius: 6px; }
