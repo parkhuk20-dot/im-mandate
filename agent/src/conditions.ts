@@ -6,9 +6,11 @@ import { CUISINES } from "./compare.ts";
 import { firstKrw, norm } from "./krw.ts";
 
 export type Priority = "cheap" | "fast";
+export type TopupRule = "cover_upcoming" | "keep_min";
 export type Conditions = {
   priority: Priority | null; cuisine: string | null;
   budgetKrw: number | null; topupKrw: number | null; thresholdKrw: number | null;
+  topupRule: TopupRule | null; minBalanceKrw: number | null; // 금액 없이 충전할 때의 기준("예정 결제에 맞춰" / "최소 N원 남게")
   deadline: string | null;  // YYYY-MM-DD(KST). 규칙이 읽은 것만
   question: string | null;  // 규칙과 모델이 다르게 읽었을 때 사용자에게 물을 말
   source: "rule" | "rule+model" | "rule(model failed)";
@@ -17,6 +19,9 @@ export type Conditions = {
 // 충전 금액은 "N원(어치) 충전", 문턱값은 "N원 밑·이하·보다 적으면"
 export const saidWon = (s: string) => firstKrw(s, /^(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/);
 export const thresholdWon = (s: string) => firstKrw(s, /^\s*(?:밑|아래|미만|이하|보다\s*적)/);
+// "최소 1만 원 남게", "2만 원은 남도록", "만 원 이상 유지되게". "3만 원 남았는데"(지금 잔액 설명)는 목표가 아니다
+export const minBalanceWon = (s: string) => firstKrw(s, /^\s*(?:은|는|이|가|정도|쯤)?\s*(?:남(?:게|도록|기|겨)|이상\s*(?:남(?:게|도록|기|겨)|유지|되게|되도록))/);
+const COVER = /예정\s*(?:된\s*)?결제|나갈\s*(?:돈|것|거)|부족한\s*만큼|모자란\s*만큼/;
 
 const kstDate = (iso: string, addDays = 0) => new Date(Date.parse(iso) + 9 * 3600e3 + addDays * 86400e3).toISOString().slice(0, 10);
 /** "오늘·내일·모레·이번 주·다음 주·이번 달·N일·M월 N일" + "까지·안에·내로"만 읽는다. 주는 일요일에 끝난다. 그 밖은 null. */
@@ -44,12 +49,13 @@ export function ruleConditions(request: string, now: string): Conditions {
   return {
     priority: fast ? "fast" : cheap ? "cheap" : null, cuisine: CUISINES.find((c) => c.re.test(request))?.key ?? null,
     budgetKrw: firstKrw(request), topupKrw: saidWon(request), thresholdKrw: thresholdWon(request),
+    topupRule: minBalanceWon(request) !== null ? "keep_min" : COVER.test(request) ? "cover_upcoming" : null, minBalanceKrw: minBalanceWon(request),
     deadline: parseDeadline(request, now), question: null, source: "rule",
   };
 }
 
 type Span = { text: string; krw: number };
-export type ModelConditions = { priority?: Priority; cuisine?: string; budget?: Span; topupAmount?: Span; threshold?: Span; deadline?: { text: string; date: string } };
+export type ModelConditions = { topupRule?: TopupRule; priority?: Priority; cuisine?: string; budget?: Span; topupAmount?: Span; threshold?: Span; deadline?: { text: string; date: string } };
 
 /** 모델 출력은 믿지 않는다: 형식이 맞고, 원문 조각이 실제 요청에 있는 것만 남긴다. */
 export function sanitizeModel(raw: unknown, request: string): ModelConditions {
@@ -59,6 +65,7 @@ export function sanitizeModel(raw: unknown, request: string): ModelConditions {
   const out: ModelConditions = {};
   if (o.priority === "cheap" || o.priority === "fast") out.priority = o.priority;
   if (CUISINES.some((c) => c.key === o.cuisine)) out.cuisine = o.cuisine;
+  if (o.topupRule === "cover_upcoming") out.topupRule = o.topupRule; // "최소 N원"은 금액이 필요해 규칙만 읽는다
   for (const [k, v] of [["budget", span(o.budget)], ["topupAmount", span(o.topupAmount)], ["threshold", span(o.threshold)]] as const) if (v) out[k] = v;
   if (o.deadline && inReq(o.deadline.text) && /^\d{4}-\d{2}-\d{2}$/.test(String(o.deadline.date))) out.deadline = { text: String(o.deadline.text), date: String(o.deadline.date) };
   return out;
@@ -67,7 +74,7 @@ export function sanitizeModel(raw: unknown, request: string): ModelConditions {
 /** 규칙 + 모델. 말뜻은 규칙에 없을 때만 모델 것을, 금액·날짜는 규칙 값을 쓰되 모델과 다르면 묻는다. */
 // kind: 요청의 일. 예산은 주문에서만, 충전 금액·문턱값은 충전에서만 대조한다("잔액 1만 원 밑이면 3만 원 충전"의 첫 금액을 예산으로 보지 않게)
 export function mergeConditions(rules: Conditions, m: ModelConditions, kind: "order" | "topup" | "bill" = "order"): Conditions {
-  const out: Conditions = { ...rules, source: "rule+model", priority: rules.priority ?? m.priority ?? null, cuisine: rules.cuisine ?? m.cuisine ?? null };
+  const out: Conditions = { ...rules, source: "rule+model", priority: rules.priority ?? m.priority ?? null, cuisine: rules.cuisine ?? m.cuisine ?? null, topupRule: rules.topupRule ?? m.topupRule ?? null };
   const pairs: [Span | undefined, number | null][] = kind === "order" ? [[m.budget, rules.budgetKrw]] : kind === "topup" ? [[m.topupAmount, rules.topupKrw], [m.threshold, rules.thresholdKrw]] : [];
   const off = pairs.find(([s, r]) => s && s.krw !== r)?.[0];
   if (off) out.question = `금액을 확실히 읽지 못했어요("${off.text}"). 숫자로 다시 말씀해 주세요. 예: 15,000원`;
@@ -80,6 +87,7 @@ const SCHEMA = {
   properties: {
     priority: { type: "string", enum: ["cheap", "fast"], description: "싸게·가성비면 cheap, 빨리·급함이면 fast. 말하지 않았으면 생략" },
     cuisine: { type: "string", enum: CUISINES.map((c) => c.key), description: "원하는 음식 종류. 말하지 않았으면 생략" },
+    topupRule: { type: "string", enum: ["cover_upcoming"], description: "금액 없이 충전하면서 '다음 주 나갈 돈 모자라지 않게'처럼 예정 결제에 맞추라고 했으면 cover_upcoming. 아니면 생략" },
     budget: { type: "object", properties: { text: { type: "string" }, krw: { type: "integer" } }, required: ["text", "krw"], description: "주문 예산. text는 요청에서 그대로 복사" },
     topupAmount: { type: "object", properties: { text: { type: "string" }, krw: { type: "integer" } }, required: ["text", "krw"], description: "충전하라는 금액. text는 그대로 복사" },
     threshold: { type: "object", properties: { text: { type: "string" }, krw: { type: "integer" } }, required: ["text", "krw"], description: "'잔액 N원 밑이면'의 N. text는 그대로 복사" },

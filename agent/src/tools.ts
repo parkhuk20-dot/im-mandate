@@ -129,8 +129,8 @@ export class AgentRun {
   }
 
   // 조건 구조화 결과를 기록(trace)에 남긴다: 분쟁 때 "AI가 요청을 어떻게 이해했는가"도 증거가 된다
-  logConditions(c: { priority: string | null; cuisine: string | null; budgetKrw: number | null; topupKrw: number | null; thresholdKrw: number | null; deadline: string | null; question: string | null; source: string }) {
-    const flat = { priority: c.priority, cuisine: c.cuisine, budgetKrw: c.budgetKrw, topupKrw: c.topupKrw, thresholdKrw: c.thresholdKrw, deadline: c.deadline, asked: c.question !== null, source: c.source };
+  logConditions(c: { priority: string | null; cuisine: string | null; budgetKrw: number | null; topupKrw: number | null; thresholdKrw: number | null; topupRule: string | null; minBalanceKrw: number | null; deadline: string | null; question: string | null; source: string }) {
+    const flat = { priority: c.priority, cuisine: c.cuisine, budgetKrw: c.budgetKrw, topupKrw: c.topupKrw, thresholdKrw: c.thresholdKrw, topupRule: c.topupRule, minBalanceKrw: c.minBalanceKrw, deadline: c.deadline, asked: c.question !== null, source: c.source };
     return this.record("parse_conditions", flat, { ok: true });
   }
 

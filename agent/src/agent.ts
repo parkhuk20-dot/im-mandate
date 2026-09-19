@@ -6,7 +6,7 @@ import { sha256 } from "../../ledger/src/canon.ts";
 import type { Action } from "../../ledger/src/types.ts";
 import { AgentRun, type Env, type MandateView, type Step } from "./tools.ts";
 import { basisOf, billFilter, billPlan, billVerdict, orderPlan, topupPlan, type Comparison } from "./compare.ts";
-import { firstKrw } from "./krw.ts";
+import { firstKrw, parseKrw } from "./krw.ts";
 import { mergeConditions, modelConditions, ruleConditions, type Conditions } from "./conditions.ts";
 import { modelScanner } from "./injection.ts";
 
@@ -72,11 +72,26 @@ export async function runMock(run: AgentRun, request: string, cond: Conditions =
     if (said === null) {
       // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정하되, AI가 정한 금액은 결제하지 않고 한 번 확인받는다.
       // 사용자가 금액을 말하지 않았으므로(또는 금액을 읽지 못했으므로) 확인 없이 돈을 움직이지 않는다.
-      const plan = topupPlan(walletKrw, upcoming, x.catalog, m);
+      // 기준도 말하지 않았으면("알아서 충전해줘") 금액을 하나로 정하지 않고 기준부터 묻는다. 기준마다 금액은 규칙이 계산한다.
+      if (threshold === null && cond.topupRule === null) {
+        const MIN = 10_000, cover = topupPlan(walletKrw, upcoming, x.catalog, m), keep = topupPlan(walletKrw, upcoming, x.catalog, m, MIN);
+        run.comparison = { ...cover.comparison, basis: basisOf(m, "지역화폐 충전") };
+        const opts = [
+          ...(cover.faceKrw ? [`예정 결제 모두 충당 — ${won(cover.faceKrw)} 충전 (${won(payOf(cover.faceKrw))} 결제)`] : []),
+          ...(keep.faceKrw && keep.faceKrw !== cover.faceKrw ? [`잔액이 최소 ${wonShort(MIN)} 남도록 — ${won(keep.faceKrw)} 충전 (${won(payOf(keep.faceKrw))} 결제)`] : []),
+        ];
+        if (opts.length === 0) return `${cover.comparison.reason}. 잔액도 ${wonShort(MIN)} 이상이에요.`;
+        // 충전이 필요 없는 기준도 말로 알려 준다(선택지가 하나만 남아도 무엇과 비교했는지 보이게)
+        const note = !cover.faceKrw ? `예정 결제는 지금 잔액으로 낼 수 있어요. ` : !keep.faceKrw ? `잔액이 이미 ${wonShort(MIN)} 이상이라 '최소 ${wonShort(MIN)} 남기기'라면 충전하지 않아도 돼요. ` : "";
+        run.askUser("어떤 기준으로 충전할까요?");
+        return `지금 잔액은 ${won(walletKrw)}이에요. ${note}어떤 기준으로 충전할까요?\n` + [...opts, "충전 안 함"].map((o, i) => `${i + 1}. ${o}`).join("\n");
+      }
+      const plan = topupPlan(walletKrw, upcoming, x.catalog, m, cond.topupRule === "keep_min" ? cond.minBalanceKrw ?? undefined : undefined); // 문턱값과 함께 말해도 최소 잔액 기준을 쓴다
       run.comparison = { ...plan.comparison, basis: basisOf(m, "지역화폐 충전") };
       if (plan.faceKrw === 0) return `${plan.comparison.reason}.`;
       run.askUser(`${won(plan.faceKrw)} 충전할까요?`); // 이유(예정 결제·부족액·혜택)는 판단 근거 카드에 있다. 말은 짧게
-      return `${threshold !== null ? `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어요. ` : ""}${wonShort(plan.faceKrw)} 충전이 필요해요.\n1. ${won(plan.faceKrw)} 충전 (${won(payOf(plan.faceKrw))} 결제)\n2. 충전 안 함`;
+      const short = / · 위임 한도 때문에 ([\d,]+원)은 여전히 부족/.exec(plan.comparison.reason)?.[1]; // 한도 때문에 목표를 못 채우면 말로도 알린다
+      return `${threshold !== null ? `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어요. ` : ""}${wonShort(plan.faceKrw)} 충전이 필요해요.${short ? ` 맡기신 한도 때문에 충전해도 ${short}이 모자라요.` : ""}\n1. ${won(plan.faceKrw)} 충전 (${won(payOf(plan.faceKrw))} 결제)\n2. 충전 안 함`;
     }
     const face = said ?? 30000;
     // 금액이 있어도 질문 표지(할까·해야·해도·될까·되나·하나·괜찮·물음표)가 하나라도 있으면 명령 표지가 있어도 결제하지 않고 묻는다.
@@ -89,8 +104,11 @@ export async function runMock(run: AgentRun, request: string, cond: Conditions =
       run.askUser(`${won(face)} 충전할까요?`);
       return `${wonShort(face)} 충전할까요?\n1. ${won(face)} 충전 (${won(payOf(face))} 결제)\n2. 충전 안 함`;
     }
-    if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
-    return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
+    // 고른 선택지에 "(X원 결제)"가 있으면 그 결제액과 가맹점 견적이 같아야 한다(보여 준 금액과 다른 금액을 다시 묻지 않고 결제하지 않게)
+    const shown = chosen ? request.split(/\.\s*선택:\s*/).at(-1)!.match(/\(([^()]*?)\s*결제\)/) : null, expected = shown ? parseKrw(shown[1]!) ?? undefined : undefined;
+    if (shown && expected === undefined) { run.askUser(`${won(face)} 충전할까요?`); return `고르신 결제 금액을 읽지 못했어요. ${wonShort(face)} 충전할까요?\n1. ${won(face)} 충전 (${won(payOf(face))} 결제)\n2. 충전 안 함`; } // 못 읽으면 결제하지 않는다
+    if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`, expected); // 말한 금액 그대로
+    return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`, expected));
   }
   if (BILL_WORDS.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));

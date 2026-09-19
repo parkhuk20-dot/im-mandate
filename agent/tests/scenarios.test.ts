@@ -242,7 +242,7 @@ test("조건 구조화(Claude 모드, 가짜 모델): 말뜻은 모델이 채우
     assert.doesNotMatch((await runAgent(w.env, q, "mock")).comparison?.weights ?? "", /저렴하게/); // 규칙은 '가성비'를 모른다
     const r = await runAgent(w.env, q, "claude", fake({ priority: "cheap" }));
     assert.match(r.comparison?.weights ?? "", /저렴하게/);
-    assert.deepEqual(r.steps.find((s) => s.tool === "parse_conditions")?.args, { priority: "cheap", cuisine: null, budgetKrw: null, topupKrw: null, thresholdKrw: null, deadline: null, asked: false, source: "rule+model" });
+    assert.deepEqual(r.steps.find((s) => s.tool === "parse_conditions")?.args, { priority: "cheap", cuisine: null, budgetKrw: null, topupKrw: null, thresholdKrw: null, topupRule: null, minBalanceKrw: null, deadline: null, asked: false, source: "rule+model" });
 
     const before = await w.wallet();
     const off = await runAgent(w.env, "2만 원 충전해줘", "claude", fake({ topupAmount: { text: "2만 원", krw: 50_000 } }));
@@ -251,5 +251,43 @@ test("조건 구조화(Claude 모드, 가짜 모델): 말뜻은 모델이 채우
     assert.deepEqual(await w.wallet(), before);
     assert.equal(payOf(await runAgent(w.env, "2만 원 충전해줘", "claude", fake({ topupAmount: { text: "2만 원", krw: 20_000 } })))?.decision, "APPROVED");
     assert.equal(payOf(await runAgent(w.env, "2만 원 충전해줘", "claude", broken))?.decision, "APPROVED"); // 모델이 죽어도 규칙대로
+  } finally { await w.close(); }
+});
+
+test("재질문: 금액도 기준도 없이 '알아서 충전해줘'면 결제하지 않고 기준을 묻는다. 기준마다 금액은 규칙이 계산하고, 고르면 그 금액으로", async () => {
+  const w = await world();
+  const payOf = (r: Awaited<ReturnType<typeof runAgent>>) => r.steps.find((s) => s.tool === "request_payment")?.result as any;
+  try {
+    await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
+    const { walletKrw } = await w.wallet();
+    const r = await runAgent(w.env, "알아서 충전해줘", "mock");
+    assert.equal(payOf(r), undefined);
+    assert.equal(r.question, "어떤 기준으로 충전할까요?");
+    const lines = r.message.split("\n").filter((l) => /^\d+\. /.test(l));
+    assert.match(lines[0]!, /^1\. 예정 결제 모두 충당 — [\d,]+원 충전 \([\d,]+원 결제\)$/);
+    assert.match(lines.at(-1)!, /충전 안 함$/);
+    // 기준을 말했으면 기준을 묻지 않고 그 기준의 금액 하나를 묻는다
+    const cover = await runAgent(w.env, "이번 주 예정 결제에 맞춰 충전해줘", "mock");
+    assert.match(cover.question ?? "", /^[\d,]+원 충전할까요\?$/);
+    const keep = await runAgent(w.env, `잔액이 최소 ${(walletKrw + 20_000).toLocaleString("ko-KR")}원 남게 충전해줘`, "mock");
+    assert.equal(keep.question, "20,000원 충전할까요?");
+    // 고르면(앱 버튼 형식) 그 금액으로
+    const label = lines[0]!.replace(/^1\. /, "");
+    const face = Number(label.match(/— ([\d,]+)원 충전/)![1]!.replace(/,/g, ""));
+    const chosen = await runAgent(w.env, `알아서 충전해줘. 선택: ${label}`, "mock");
+    assert.equal((chosen.steps.find((s) => s.tool === "get_quote")?.args as any)?.faceKrw, face, chosen.message);
+    assert.equal(payOf(chosen)?.decision, "APPROVED");
+    assert.equal(payOf(await runAgent(w.env, "알아서 충전해줘. 선택: 충전 안 함", "mock")), undefined);
+    // 선택지의 결제액이 견적과 다르면(할인율이 바뀌었거나 라벨이 틀림) 결제하지 않는다
+    const forged = await runAgent(w.env, "알아서 충전해줘. 선택: 예정 결제 모두 충당 — 30,000원 충전 (1,000원 결제)", "mock");
+    assert.equal(payOf(forged), undefined, forged.message);
+    assert.match(forged.message, /비교할 때 본 금액/);
+    for (const odd of ["(1,000 원 결제)", "(1만 원 결제)", "(얼마 결제)"]) { // 형식이 달라도 읽으면 대조, 못 읽으면 결제하지 않는다
+      const r2 = await runAgent(w.env, `알아서 충전해줘. 선택: 예정 결제 모두 충당 — 30,000원 충전 ${odd}`, "mock");
+      assert.equal(payOf(r2), undefined, `${odd} → ${r2.message}`);
+    }
+    // 문턱값과 최소 잔액을 함께 말하면 최소 잔액 기준(8만 원 - 잔액)으로, 1회 한도(5만 원) 안에서 묻는다
+    assert.match((await runAgent(w.env, "잔액 50만 원 밑이면 최소 50만 원 남게 충전해줘", "mock")).question ?? "", /^50,000원 충전할까요\?$/);
+    assert.match((await runAgent(w.env, "잔액 50만 원 밑이면 최소 50만 원 남게 충전해줘", "mock")).message, /맡기신 한도 때문에 충전해도 [\d,]+원이 모자라요/);
   } finally { await w.close(); }
 });

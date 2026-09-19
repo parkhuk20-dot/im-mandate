@@ -144,9 +144,10 @@ export function billPlan(request: string, bills: Bill[], now: string) {
 
 // ---------- 지역화폐 충전: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도 ----------
 type TopupCatalog = { discountPercent: number; faceKrw: { min: number; max: number; step: number }; monthlyCapKrw?: number; boughtThisMonthKrw?: number };
-export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw: number; dueDate: string }[], cat: TopupCatalog, m: MandateView) {
+// minKrw: 기준을 "잔액이 최소 N원 남도록"으로 할 때의 N. 없으면 "예정 결제를 모두 충당".
+export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw: number; dueDate: string }[], cat: TopupCatalog, m: MandateView, minKrw?: number) {
   const step = cat.faceKrw.step, pct = cat.discountPercent;
-  const upcomingKrw = upcoming.reduce((s, u) => s + u.amountKrw, 0), need = upcomingKrw - walletKrw;
+  const upcomingKrw = upcoming.reduce((s, u) => s + u.amountKrw, 0), targetKrw = minKrw ?? upcomingKrw, need = targetKrw - walletKrw;
   const payOf = (face: number) => face - Math.floor((face * pct) / 100);
   const capLeft = (cat.monthlyCapKrw ?? Infinity) - (cat.boughtThisMonthKrw ?? 0), mandateLeft = m.limits.monthlyKrw - (m.usedThisMonthKrw ?? 0);
   // 1회 한도는 결제액·적립액 중 큰 쪽(=액면)으로 본다(게이트웨이 ⑥과 같은 기준)
@@ -163,10 +164,13 @@ export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw
     };
   });
   const ok = faces.map((f, i) => ({ f, i })).filter(({ f }) => f === 0 || fits(f));
-  const covering = ok.find(({ f }) => walletKrw + f >= upcomingKrw);
+  const covering = ok.find(({ f }) => walletKrw + f >= targetKrw);
   const chosen = need <= 0 ? ok[0]! : covering ?? ok[ok.length - 1]!;
   const face = chosen.f;
-  const reason = need <= 0 ? `잔액 ${won(walletKrw)}으로 예정 결제 ${won(upcomingKrw)}을 낼 수 있어 충전하지 않아요`
+  const reason = minKrw !== undefined ? (need <= 0 ? `잔액 ${won(walletKrw)}이 이미 ${won(minKrw)} 이상이라 충전하지 않아요`
+      : face === 0 ? `잔액을 ${won(minKrw)} 이상으로 맞추기에 ${won(need)}이 모자라지만 맡기신 한도 안에서 충전할 수 있는 금액이 없어요`
+      : `잔액을 ${won(minKrw)} 이상으로 맞추려면 ${won(need)}이 모자라 ${wonShort(face)} 충전(${won(payOf(face))} 결제, 혜택 ${pct}% ${won(face - payOf(face))})${walletKrw + face < minKrw ? ` · 위임 한도 때문에 ${won(minKrw - walletKrw - face)}은 여전히 부족` : ""}`)
+    : need <= 0 ? `잔액 ${won(walletKrw)}으로 예정 결제 ${won(upcomingKrw)}을 낼 수 있어 충전하지 않아요`
     : face === 0 ? `예정 결제에 ${won(need)}이 모자라지만 맡기신 한도 안에서 충전할 수 있는 금액이 없어요`
     : `예정 결제 ${won(upcomingKrw)} 중 ${won(need)}이 모자라 ${wonShort(face)} 충전(${won(payOf(face))} 결제, 혜택 ${pct}% ${won(face - payOf(face))})${walletKrw + face < upcomingKrw ? ` · 위임 한도 때문에 ${won(upcomingKrw - walletKrw - face)}은 여전히 부족` : ""}`;
   const comparison: Comparison = {
