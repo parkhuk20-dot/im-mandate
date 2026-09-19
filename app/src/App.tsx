@@ -178,13 +178,19 @@ const CHAT_KEY = "im-mandate-chat";
 // 입력칸 위 세 가지 일. 누르면 AI가 무엇을 보고 판단하는지 알려 주고, 사용자가 조건을 적으면 그 일로 이어 붙여 보낸다.
 const COMMAND_END = /(해\s*줘|내\s*줘|시켜\s*줘|주세요|부탁해요?)[\s.!~]*$/;
 const TOPICS = [
-  { key: "order", title: "배달 주문", hint: "예: 2만 원 안에서 빨리 오는 중식",
+  { key: "order", title: "배달 주문",
+    examples: ["2만 원 안에서 빨리 오는 중식", "2만 원 안에서 점심", "빨리 오는 걸로 저녁", "파스타 먹고 싶어", "쌀국수 먹고 싶어", "짬뽕 먹고 싶어", "1만 원 안에서 싸게", "커리 먹고 싶어",
+      "돈까스로 점심", "칼국수 한 그릇", "중식으로 빨리", "2만 원 안에서 일식", "양식으로 저녁", "우동 먹고 싶어", "한식으로 점심"],
     guide: "배달 주문을 도와드릴게요. 가격·배달비·도착시간·할인·원하는 음식을 적어 주시면 비교해서 추천해 드려요.\n예: 2만 원 안에서 / 빨리 오는 걸로 / 중식이나 파스타",
     wrap: (t: string) => (COMMAND_END.test(t) ? t : `${t} 시켜줘`) },
-  { key: "bill", title: "과태료·수수료 납부", hint: "예: 이번 달 과태료 기한 안에",
+  { key: "bill", title: "과태료·수수료 납부",
+    examples: ["이번 달 과태료 기한 안에", "감면 기한 지나기 전에 과태료", "주정차 과태료", "증명서 수수료", "밀린 고지서 먼저", "기한 가까운 고지서", "과태료 감면받을 수 있게", "수수료 고지서",
+      "이번 주 안에 낼 고지서", "가장 급한 고지서", "과태료 싸게 낼 수 있을 때", "발급 수수료", "감경 기한 안에 과태료", "고지서 중 급한 것", "주차 위반 과태료"],
     guide: "납부를 도와드릴게요. 납부기한·감면 여부·금액·잔액을 보고 무엇을 먼저 낼지 알려 드려요. 어떤 고지서를 낼지 적어 주세요.\n예: 이번 달 과태료 / 증명서 수수료",
     wrap: (t: string) => `${/과태료|수수료|고지서|납부|공과금/.test(t) ? t : `${t} 고지서`}${COMMAND_END.test(t) ? "" : " 내줘"}` },
-  { key: "topup", title: "지역화폐 충전", hint: "예: 이번 주 예정 결제에 맞춰서",
+  { key: "topup", title: "지역화폐 충전",
+    examples: ["이번 주 예정 결제에 맞춰서", "모자라지 않게 알아서", "3만 원", "혜택 받을 수 있게", "월 한도 안에서 필요한 만큼", "잔액 1만 원 밑이면 3만 원", "다음 주 결제까지 버틸 만큼", "2만 원",
+      "4만 원", "정기결제 나가기 전에 미리", "부족한 만큼만", "1만 원어치", "잔액 2만 원 밑이면 5만 원", "헬스장 회비 나가기 전에", "5만 원"],
     guide: "지역화폐 충전을 도와드릴게요. 현재 잔액·예정 결제·충전 혜택·월 한도를 보고 얼마를 충전할지 알려 드려요. 원하는 금액이나 조건을 적어 주세요.\n예: 이번 주 예정 결제에 맞춰서 / 3만 원",
     wrap: (t: string) => (/충전/.test(t) ? t : `${t} 충전해줘`) },
 ];
@@ -229,11 +235,13 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
   // 대화는 카드 안에서만 스크롤한다. 새 말이 붙으면 대화창 맨 아래로(페이지는 움직이지 않는다).
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" }); }, [log]);
   // 고른 일(배달·납부·충전). 다시 누르면 해제. 고르면 AI가 무엇을 보고 판단하는지 대화에 먼저 알려 준다(서버를 부르지 않는다).
-  const [topic, setTopic] = useState<string | null>(null);
+  const [topic, setTopic] = useState<string | null>(null), [hint, setHint] = useState("");
+  // 고른 일의 예시 15개 중 하나를 무작위로(바로 전과 다른 것). 입력칸이 비어 있으면 보내기가 이 예시를 보낸다.
+  const nextHint = (k: string | null) => { const ex = TOPICS.find((x) => x.key === k)?.examples ?? []; setHint((h) => { const pool = ex.filter((e) => e !== h); return pool.length ? pool[Math.floor(Math.random() * pool.length)]! : ""; }); };
   const pickTopic = (k: string) => {
-    if (topic === k) { setTopic(null); return; }
+    if (topic === k) { setTopic(null); setHint(""); return; }
     const t = TOPICS.find((x) => x.key === k)!;
-    setTopic(k);
+    setTopic(k); nextHint(k);
     setLog((l) => [...l, { me: t.title, res: { mode: "guide", model: "-", message: t.guide, question: null, steps: [], pendingPaymentId: null, comparison: null } }]);
   };
   const decline = async (paymentId: string) => { try { await api.resolveStepUp(paymentId, false); } catch {} await refresh(); };
@@ -282,9 +290,14 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
       <div className="ask-chips">
         {TOPICS.map((t) => <button key={t.key} className={`chip ${topic === t.key ? "active" : ""}`} disabled={busy} aria-pressed={topic === t.key} onClick={() => pickTopic(t.key)}>{t.title}</button>)}
       </div>
-      <form className="ask" onSubmit={(e) => { e.preventDefault(); const t = TOPICS.find((x) => x.key === topic); send(t ? t.wrap(text.trim()) : text, undefined, text.trim()); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={TOPICS.find((x) => x.key === topic)?.hint ?? "위에서 할 일을 고르거나 바로 적어 주세요"} aria-label="에이전트에게 할 말" maxLength={300} />
-        <button className="btn primary sm" disabled={busy || !text.trim()}>보내기</button>
+      <form className="ask" onSubmit={(e) => {
+        e.preventDefault();
+        const t = TOPICS.find((x) => x.key === topic), said = text.trim() || (t ? hint : "");
+        if (!said) return;
+        void send(t ? t.wrap(said) : said, undefined, said); nextHint(topic);
+      }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={topic && hint ? `예: ${hint}` : "위에서 할 일을 고르거나 바로 적어 주세요"} aria-label="에이전트에게 할 말" maxLength={300} />
+        <button className="btn primary sm" disabled={busy || (!text.trim() && !(topic && hint))}>보내기</button>
       </form>
     </Card>
   );
