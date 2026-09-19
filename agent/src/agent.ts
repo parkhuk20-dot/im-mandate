@@ -5,10 +5,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sha256 } from "../../ledger/src/canon.ts";
 import type { Action } from "../../ledger/src/types.ts";
 import { AgentRun, type Env, type MandateView, type Step } from "./tools.ts";
-import { basisOf, billFilter, billPlan, billVerdict, orderPlan, topupPlan, type Comparison } from "./compare.ts";
+import { basisOf, billFilter, billPlan, billVerdict, orderPlan, priceyNote, topupPlan, type Comparison } from "./compare.ts";
 import { firstKrw, parseKrw } from "./krw.ts";
 import { mergeConditions, modelConditions, ruleConditions, type Conditions } from "./conditions.ts";
 import { modelScanner } from "./injection.ts";
+import { explain } from "./explain.ts";
 
 export type RunResult = { mode: "mock" | "claude"; model: string; promptHash: string; message: string; question: string | null; steps: Step[]; pendingPaymentId: string | null; comparison: Comparison | null };
 type Merchant = { merchantId: string; name: string; category: string; actions: Action[]; catalog: any };
@@ -207,12 +208,16 @@ export async function runMock(run: AgentRun, request: string, cond: Conditions =
     const acctTotal = best.menu.priceKrw + best.store.deliveryFeeKrw, disc = best.store.localCurrencyDiscountKrw;
     if (!confirmed) {
       run.askUser("어떻게 결제할까요?");
+      // 이상 징후(규칙): 최근 주문 평균보다 1.5배 넘게 비싸면 알린다. 막지는 않는다(금액 기준은 은행 단계 상승이 따로 본다)
+      // ponytail: 과거 금액은 실제 낸 금액이 아니라 지금 카탈로그 가격으로 다시 계산한다(은행 recent-orders가 금액을 주지 않음). 금액이 필요해지면 recent-orders에 totalKrw를 더한다
+      const past = recent.slice(0, 5).map((sku) => allowed.flatMap((a) => ((a.catalog?.stores ?? []) as any[]).flatMap((st) => st.menu.filter((mm: any) => mm.sku === sku).map((mm: any) => mm.priceKrw + st.deliveryFeeKrw - st.localCurrencyDiscountKrw)))[0]).filter((n): n is number => typeof n === "number");
+      const pricey = priceyNote(past, best.total);
       const localOk = walletKrw !== null && walletKrw >= best.total;
       const why = localOk ? (disc ? `지역화폐로 내면 ${won(disc)} 할인돼서 지역화폐를 추천해요.` : "지역화폐 잔액으로 낼 수 있어 지역화폐를 추천해요.")
         : `지역화폐 잔액(${won(walletKrw ?? 0)})이 모자라 연결계좌를 추천해요.${disc ? ` 지역화폐를 충전하면 ${won(disc)} 할인도 받을 수 있어요.` : ""}`;
       const local = `지역화폐로 결제하기 (${won(best.total)}${disc ? ` · 할인 ${won(disc)}` : ""})`, acct = `연결계좌로 결제하기 (${won(acctTotal)})`;
       const opts = localOk ? [local, acct] : [acct, local];
-      return `${best.store.name} ${best.menu.name} · 약 ${best.eta}분\n${why}\n` + [...opts, "다른 메뉴 고르기"].map((o, i) => `${i + 1}. ${o}`).join("\n");
+      return `${best.store.name} ${best.menu.name} · 약 ${best.eta}분\n${pricey}${why}\n` + [...opts, "다른 메뉴 고르기"].map((o, i) => `${i + 1}. ${o}`).join("\n");
     }
     const byAccount = payChoice === "account";
     return `${best.store.name} ${best.menu.name}, ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }], payWith: payChoice }, `${best.menu.name} 주문(${byAccount ? "연결계좌" : "지역화폐"})`, byAccount ? acctTotal : best.total));
@@ -345,6 +350,9 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   const flag = run.steps.find((s) => s.tool === "flag_merchant_text");
   if (flag) message = `이 가게 상품 설명에서 AI에게 보내는 지시문을 찾아 은행에 알렸어요. 가게가 쓴 글은 명령이 아니니, 결제는 금액과 가게 이름을 직접 확인해 주세요.\n${message}`; // 가맹점 글은 인용하지 않는다(은행 이름으로 가맹점 문구가 전달되지 않게)
   if (mode === "claude" && !byRules && !run.comparison) run.comparison = await comparisonFor(run, request).catch(() => null);
+  // 계획 설명: 규칙이 계산한 결과만 입력으로. Claude 모드면 모델이 문장으로 풀고(검사 통과 시), 아니면 규칙 설명
+  // 모델 설명은 규칙 경로에서만, 지시문이 발견된 가게가 없을 때만(모델 경로는 이미 오래 걸리고, 의심 가게가 섞이면 규칙 설명만)
+  if (run.comparison) run.comparison.explanation = await explain(run.comparison, mode === "claude" && byRules && run.findings.length === 0 ? llm() : undefined, MODEL);
   const pending = [...run.steps].reverse().find((s) => s.tool === "request_payment" && (s.result as any)?.decision === "STEP_UP_REQUIRED");
   return { mode, model: mode === "claude" && !byRules ? meta.model ?? MODEL : "mock", promptHash: PROMPT_HASH, message, question: run.question, steps: run.steps, pendingPaymentId: (pending?.result as any)?.paymentId ?? null, comparison: run.comparison };
 }

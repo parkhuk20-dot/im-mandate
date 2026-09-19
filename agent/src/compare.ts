@@ -14,6 +14,9 @@ export type Comparison = {
   reason: string;           // 선택과 이유 한 줄
   inputs: string | null;    // 판단에 쓴 은행·가맹점 데이터(충전: 잔액·예정 결제·혜택·한도)
   basis: string | null;     // 적용된 위임과 한도(에이전트가 채운다)
+  factors?: string[];       // 이 결정에 영향을 준 것(규칙이 만든 문장). 설명(explain.ts)의 유일한 입력. 가게·메뉴·고지서 이름은 {pick}으로 둔다(가맹점 글이 모델에 가지 않게)
+  pickName?: string;        // {pick} 자리에 화면에서만 넣을 이름
+  explanation?: { text: string; by: "model" | "rule" } | null; // 사람 말 설명. 모델은 factors·reason만 보고 쓰고, 입력에 없는 숫자를 쓰면 버린다
 };
 
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
@@ -89,7 +92,22 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
     if (pass === 0 && !named.length && !dish && top.some((t) => t.store.cuisine === x.o.store.cuisine)) continue;
     top.push(x.o);
   }
+  if (best) comparison.factors = [
+    ...(named.length ? ["고르신 메뉴({pick})예요"] : dish || pref ? [`${dish ? word : pref}을 원하셔서 그 메뉴를 먼저 봤어요`] : []), // word·pref는 정해진 낱말 목록에서만 온다
+    ...(fast ? ["빨리 오는 것을 더 중요하게 봤어요"] : cheap ? ["합계가 싼 것을 더 중요하게 봤어요"] : []),
+    ...(recent.length && !named.length ? ["최근 주문한 메뉴와 가게는 순위를 낮췄어요"] : []),
+    `합계 ${won(best.o.total)}(메뉴 ${won(best.o.menu.priceKrw)} + 배달비 ${won(best.o.store.deliveryFeeKrw)}${best.o.store.localCurrencyDiscountKrw ? ` - 지역화폐 할인 ${won(best.o.store.localCurrencyDiscountKrw)}` : ""}) · 약 ${best.o.eta}분`,
+    ...(Number.isFinite(budget) ? [`예산 ${won(budget)} 안이에요(말씀하신 금액과 맡기신 1회 한도 중 작은 쪽)`] : []),
+  ];
+  if (best) comparison.pickName = `${best.o.store.name} ${best.o.menu.name}`;
   return { best: best?.o ?? null, top, comparison, pref: prefLabel };
+}
+
+// 이상 징후(규칙): 최근 주문 평균보다 1.5배 넘게 비싸면 한 줄로 알린다. 막지는 않는다(금액 기준 확인은 은행 단계 상승이 따로 한다)
+export function priceyNote(pastTotals: number[], total: number): string {
+  if (!pastTotals.length) return "";
+  const avg = Math.round(pastTotals.reduce((a, b) => a + b, 0) / pastTotals.length);
+  return total > avg * 1.5 ? `평소 주문(최근 ${pastTotals.length}건 평균 ${won(avg)})보다 ${won(total - avg)} 비싸요. ` : "";
 }
 
 // ---------- 과태료·공과금: 납부기한 + 감면 여부 + 금액 + 잔액 ----------
@@ -139,6 +157,12 @@ export function billPlan(request: string, bills: Bill[], now: string) {
     kind: "bill", title: `고지서 ${bills.length}건 확인`, criteria: ["납부기한", "감면 여부", "금액", "잔액"], weights: "판단: 감경 기한 안이거나 기한 7일 이내 → 지금 납부 추천 · 감경 기간 끝남 → 사용자 확인 필요 · 그 밖 → 지금 낼 필요 없음",
     columns: ["원래 금액", "지금 내면", "감면", "납부기한", "판단"], rows, pick: pickIdx >= 0 ? pickIdx : null, reason, inputs: null, basis: null,
   };
+  if (p) comparison.factors = [
+    `{pick}: ${billVerdict(p, now).label}`,
+    ...(saving ? [`${md(p.reducedUntil!)}까지 내면 ${won(saving)} 줄어요`] : [`납부기한 ${md(p.dueDate)}`]),
+    `지금 낼 금액 ${won(p.payableNowKrw)}`,
+  ];
+  if (p) comparison.pickName = p.title;
   return { bill: p, comparison, saving };
 }
 
@@ -178,5 +202,12 @@ export function topupPlan(walletKrw: number, upcoming: { name: string; amountKrw
     columns: ["결제", "혜택", "충전 후 잔액"], rows, pick: chosen.i, reason,
     basis: null, inputs: `현재 잔액 ${won(walletKrw)} · 예정 결제 ${upcoming.map((u) => `${u.name} ${won(u.amountKrw)}(${md(u.dueDate)})`).join(", ")} · 혜택 ${pct}% · 월 구매한도 남은 ${won(Math.max(0, capLeft))}`,
   };
+  comparison.factors = [
+    `현재 잔액 ${won(walletKrw)}`,
+    minKrw !== undefined ? `목표 잔액 ${won(minKrw)}` : `예정 결제 ${won(upcomingKrw)}`,
+    `충전 혜택 ${pct}%`,
+    `이번 달 남은 위임 한도 ${won(Math.max(0, mandateLeft))}`,
+    reason,
+  ];
   return { faceKrw: face, comparison, need };
 }
