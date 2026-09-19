@@ -219,19 +219,22 @@ const optionItems = (msg: string) => [...msg.matchAll(/^\s*\d+[.)]\s+(.+)$/gm)].
 }).filter((o) => o.label).slice(0, 6);
 function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refresh: () => Promise<void>; delegate: (k: string) => void; stepUps: StepUp[]; payments: Payment[]; openStepUp: (s: StepUp) => void }) {
   // 대화 내용은 이 브라우저에만 둔다(탭을 옮기거나 새로고침해도 남게). 저장이 막힌 브라우저에서는 그냥 빈 대화로 시작한다.
-  const [log, setLog] = useState<{ me: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
+  // me: 화면에 보이는 내 말(누른 칸 이름), req: 에이전트에 실제로 보낸 문장(원래 요청 + 선택들). 에이전트는 이전 대화를 기억하지 않아 req로 단계를 잇는다.
+  const [log, setLog] = useState<{ me: string; req?: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   // 대화는 카드 안에서만 스크롤한다. 새 말이 붙으면 대화창 맨 아래로(페이지는 움직이지 않는다).
   useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" }); }, [log]);
   const decline = async (paymentId: string) => { try { await api.resolveStepUp(paymentId, false); } catch {} await refresh(); };
   useEffect(() => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(log.filter((x) => x.res).slice(-20))); } catch {} }, [log]);
-  const send = async (request: string, mode?: "mock") => {
+  const send = async (request: string, mode?: "mock", shown?: string) => {
     if (!request.trim() || busy) return;
-    setBusy(true); setText(""); setLog((l) => [...l, { me: request }]);
+    setBusy(true); setText(""); setLog((l) => [...l, { me: shown ?? request, req: request }]);
     let res: RunResult;
     try { res = await api.run(request, mode); } catch (e) { res = { mode: "-", model: "-", message: `에이전트에 연결하지 못했어요 (${(e as Error).message})`, question: null, steps: [], pendingPaymentId: null, comparison: null }; }
     setLog((l) => l.map((x, i) => (i === l.length - 1 ? { ...x, res } : x)));
     await refresh(); setBusy(false);
+    // 결제하기 뒤 은행이 직접 확인을 요구하면 확인 창을 바로 연다(대화의 버튼을 한 번 더 누르지 않게)
+    if (res.pendingPaymentId) { const s = (await api.stepUps().catch(() => [])).find((v) => v.challenge.paymentId === res.pendingPaymentId); if (s) openStepUp(s); }
   };
   return (
     <Card>
@@ -247,11 +250,11 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
                 const text = opts.length ? x.res.message.split("\n").filter((l) => !/^\s*\d+[.)]\s+/.test(l)).join("\n").trim() : x.res.message;
                 const live = i === log.length - 1;
                 return <>{text}{opts.length > 0 && <div className="pick-list">{opts.map((o) => (
-                  <button key={o.label} className={`pick ${o.label === "결제하기" ? "primary" : ""}`} disabled={busy || !live} onClick={() => send(`${x.me}. 선택: ${o.label}`)}>
+                  <button key={o.label} className={`pick ${o.label === "결제하기" ? "primary" : ""}`} disabled={busy || !live} onClick={() => send(`${x.req ?? x.me}. 선택: ${o.label}`, undefined, o.label)}>
                     <b>{o.label}</b>{o.meta && <small>{o.meta}</small>}</button>))}</div>}</>;
               })()}
               {x.res?.comparison && <details className="judge-fold"><summary>판단 근거 보기</summary><ComparisonCard c={x.res.comparison} /></details>}
-              {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button></div>}
+              {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.req ?? x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.req ?? x.me))!.title} 위임장 만들러 가기</button></div>}
               {x.res && !noMandate(x.res.message) && /잔액.{0,25}(부족|모자라)/.test(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" disabled={busy} onClick={() => send(TEMPLATES.find((t) => t.key === "topup")!.ask)}>충전 요청하기</button></div>}
               {x.res?.pendingPaymentId && (() => { // 사용자 확인이 필요한 결제: 대화 안에서 바로 승인·거절
                 const id = x.res.pendingPaymentId, s = stepUps.find((v) => v.challenge.paymentId === id), p = payments.find((v) => v.paymentId === id);
@@ -379,8 +382,6 @@ function History({ payments, stepUps, onOpen, onApprove }: { payments: Payment[]
 
 // ---------- 전체: 기기 키, 철회된 위임 포함 목록, 시연 도구 ----------
 function All({ device, mandates, merchants }: { device: DeviceKey | null; mandates: MandateView[]; merchants: MerchantInfo[] }) {
-  const [msg, setMsg] = useState<string | null>(null);
-  const anchor = async () => { try { const r = await api.anchor(); setMsg(r.count ? `기록 ${r.count}건을 블록체인에 확정했어요.` : "새로 확정할 기록이 없어요(1분마다 자동으로 확정돼요)."); } catch (e) { setMsg(`확정하지 못했어요. 블록체인 서버가 켜져 있는지 확인하세요 (${(e as Error).message})`); } };
   return (
     <>
       <div className="more-profile"><strong>시연 사용자 <span>님</span></strong></div>
@@ -394,17 +395,11 @@ function All({ device, mandates, merchants }: { device: DeviceKey | null; mandat
         {mandates.length === 0 && <p className="small muted" style={{ padding: "16px 0" }}>아직 없어요.</p>}
         {mandates.map((m) => (
           <div className="merchant-row" key={m.mandate.mandateId} style={{ cursor: "default" }}>
-            <span className="stack" style={{ flex: 1, minWidth: 0 }}><strong style={{ fontSize: 14 }}>{toSentence(m.mandate, merchants)}</strong><span className="mono">해시 {m.mandate.hash.slice(0, 24)}…</span></span>
+            <span className="stack" style={{ flex: 1, minWidth: 0 }}><strong style={{ fontSize: 14 }}>{toSentence(m.mandate, merchants)}</strong></span>
             <span className={`badge ${m.status === "ACTIVE" ? "ok" : "warn"}`}>{m.status === "ACTIVE" ? "유효" : "철회됨"}</span>
           </div>
         ))}
       </div>
-      <div className="section-title" style={{ marginTop: 22 }}>🎬 시연 도구</div>
-      <Card>
-        <p className="small muted" style={{ marginBottom: 12, lineHeight: 1.6 }}>은행이 나중에 기록을 몰래 고치지 못하도록, 1분마다 기록을 모아 요약값(지문)만 블록체인(모의)에 확정해 둬요. 바로 확정하려면 누르세요. 금액·가맹점·개인정보는 올라가지 않아요.</p>
-        <button className="btn ghost sm" onClick={anchor}>기록 지금 확정하기</button>
-        {msg && <p className="small muted" style={{ marginTop: 10 }}>{msg}</p>}
-      </Card>
     </>
   );
 }
