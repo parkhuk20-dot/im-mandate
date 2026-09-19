@@ -36,6 +36,8 @@ fi
 node -e "console.log('VITE_REGISTRY_ADDRESS=' + require('./ledger/data/chain.json').address)" > app/.env.local
 bg merchants node merchants/src/server.ts;  wait_port 8804
 bg gateway node gateway/src/server.ts;      wait_port 8790
+# --env-file은 이미 있는 환경변수를 덮지 않는다. 셸에서 물려받은 ANTHROPIC_*(예: 다른 도구가 넣은 BASE_URL)가 .env보다 앞서면 키가 엉뚱한 주소로 가 401이 난다.
+[ -f .env ] && unset $(grep -oE '^ANTHROPIC_[A-Z_]+' .env)
 bg agent node --env-file-if-exists=.env agent/src/server.ts; wait_port 8795
 bg app npm --prefix app run dev -- --host 127.0.0.1 --port 5183 --strictPort; wait_port 5183
 echo "준비됨: http://127.0.0.1:5183  (로그 $LOGS/, 끄기 scripts/demo.sh stop)"
