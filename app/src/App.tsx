@@ -75,7 +75,7 @@ export default function App() {
         {deviceError && <div className="alert err" role="alert"><h3>이 기기로는 맡길 수 없어요</h3><p className="small muted">{deviceError}</p></div>}
         {error && <div className="alert err" role="alert"><h3>연결 문제</h3><p className="small muted">{error}</p></div>}
         {tab === "home" && <Home {...{ wallet, active, merchants, stepUps, payments, refresh, setOpenStepUp, go, delegate }} />}
-        {tab === "delegate" && <Delegate key={draftKey} initial={draftKey} device={device} merchants={merchants} onDone={async () => { await refresh(); go("home"); }} />}
+        {tab === "delegate" && <Delegate key={draftKey} initial={draftKey} device={device} merchants={merchants} active={active} onDone={async () => { await refresh(); go("home"); }} />}
         {tab === "history" && <History payments={payments} stepUps={stepUps} onOpen={setOpenPayment} onApprove={setOpenStepUp} />}
         {tab === "all" && <All device={device} mandates={mandates} merchants={merchants} />}
       </main>
@@ -100,6 +100,7 @@ function Card({ children, className = "", onClick }: { children: ReactNode; clas
 function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; active: MandateView[]; merchants: MerchantInfo[]; stepUps: StepUp[]; payments: Payment[]; refresh: () => Promise<void>; setOpenStepUp: (s: StepUp) => void; go: (t: Tab) => void; delegate: (k: string) => void }) {
   const chat = useRef<HTMLDivElement>(null);
   const blocked = p.payments.filter((x) => x.decision === "DENIED").length;
+  const [showAll, setShowAll] = useState(false);
   return (
     <>
       <div className="home-heading">
@@ -144,22 +145,27 @@ function Home(p: { wallet: { walletKrw: number; accountKrw: number } | null; act
       <div className="section-title">AI에게 맡긴 일 <span className="muted small">{p.active.length}건</span></div>
       <Card>
         {p.active.length === 0 && <><p className="small muted" style={{ marginBottom: 14 }}>아직 맡긴 일이 없어요. 맡긴 범위 안에서만 AI가 결제할 수 있어요.</p><button className="btn primary" onClick={() => p.go("delegate")}>맡기러 가기</button></>}
-        {p.active.map((m) => <MandateRow key={m.mandate.mandateId} m={m} merchants={p.merchants} refresh={p.refresh} />)}
+        {(showAll ? p.active : p.active.slice(0, HOME_MANDATES)).map((m) => <MandateRow key={m.mandate.mandateId} m={m} merchants={p.merchants} refresh={p.refresh} dup={p.active.some((o) => o !== m && scopeKey(o.mandate) === scopeKey(m.mandate) && o.mandate.issuedAt > m.mandate.issuedAt)} />)}
+        {p.active.length > HOME_MANDATES && <button className="btn ghost sm" style={{ marginTop: 10 }} onClick={() => setShowAll((v) => !v)}>{showAll ? "접기" : `나머지 ${p.active.length - HOME_MANDATES}건 더 보기`}</button>}
       </Card>
 
-      <div ref={chat} className="section-title">AI 에이전트에게 말하기</div>
+      <div ref={chat} className="section-title">AI에게 말하기</div>
       <AgentChat refresh={p.refresh} delegate={p.delegate} stepUps={p.stepUps} payments={p.payments} openStepUp={p.setOpenStepUp} />
     </>
   );
 }
 
-function MandateRow({ m, merchants, refresh }: { m: MandateView; merchants: MerchantInfo[]; refresh: () => Promise<void> }) {
+// 같은 일 = 같은 가맹점·업종·동작을 맡긴 위임(한도만 다른 것도 같은 일로 본다)
+const scopeKey = (m: Pick<MandateView["mandate"], "scope">) => JSON.stringify([[...m.scope.merchantIds].sort(), [...m.scope.categories].sort(), [...m.scope.actions].sort()]);
+const HOME_MANDATES = 3; // 홈에는 3건까지만, 나머지는 펼쳐서
+function MandateRow({ m, merchants, refresh, dup }: { m: MandateView; merchants: MerchantInfo[]; refresh: () => Promise<void>; dup?: boolean }) {
   const [confirming, setConfirming] = useState(false), [busy, setBusy] = useState(false);
   const pct = Math.min(100, Math.round((m.usedThisMonthKrw / m.mandate.limits.monthlyKrw) * 100));
   const revoke = async () => { setBusy(true); try { await api.revoke(m.mandate.mandateId); } catch { /* DB에서는 철회됐다. 새로 고치면 보인다 */ } await refresh(); setBusy(false); };
   return (
     <div className="mandate">
-      <div className="row" style={{ alignItems: "flex-start" }}><p className="what">{toSentence(m.mandate, merchants)}</p><span className="badge ok">유효</span></div>
+      <div className="row" style={{ alignItems: "flex-start" }}><p className="what">{toSentence(m.mandate, merchants)}</p>{dup ? <span className="badge warn" title="더 나중에 맡긴 같은 일이 있어요">중복</span> : <span className="badge ok">유효</span>}</div>
+      {dup && <p className="small muted" style={{ margin: "2px 0 8px" }}>같은 일을 나중에 다시 맡겼어요. 이 위임은 거둬도 돼요.</p>}
       <div className="meter" role="img" aria-label={`이번 달 ${pct}% 사용`}><i style={{ width: `${pct}%` }} /></div>
       <div className="row small"><span className="muted">이번 달 사용</span><span><b className="amount">{won(m.usedThisMonthKrw)}</b> / {won(m.mandate.limits.monthlyKrw)}</span></div>
       <div className="btn-row" style={{ marginTop: 12 }}>
@@ -296,15 +302,23 @@ function StepUpSheet({ s, device, onClose }: { s: StepUp; device: DeviceKey; onC
 }
 
 // ---------- 맡기기: 고르고 → 숫자 확인 → 문장으로 다시 읽기 → 기기 키 서명 ----------
-function Delegate({ initial, device, merchants, onDone }: { initial: string; device: DeviceKey | null; merchants: MerchantInfo[]; onDone: () => void }) {
+function Delegate({ initial, device, merchants, active, onDone }: { initial: string; device: DeviceKey | null; merchants: MerchantInfo[]; active: MandateView[]; onDone: () => void }) {
   const [d, setD] = useState<Draft>(TEMPLATES.find((t) => t.key === initial) ?? TEMPLATES[1]!), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
   const num = (k: "perTransactionKrw" | "monthlyKrw" | "stepUpOverKrw") => (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [k]: Math.max(0, Math.floor(Number(e.target.value.replace(/[^\d]/g, "")) || 0)) });
   const preview = device ? buildMandate(d, device.publicKeyId) : null;
   const valid = /^\d\d:\d\d$/.test(d.hoursFrom ?? "07:00") && /^\d\d:\d\d$/.test(d.hoursTo ?? "23:00") && d.perTransactionKrw > 0 && d.monthlyKrw >= d.perTransactionKrw && /^\d{4}-\d{2}-\d{2}$/.test(d.validUntilDate);
+  const same = preview ? active.filter((m) => scopeKey(m.mandate) === scopeKey(preview)) : [];
+  const [replace, setReplace] = useState(false);
+  // 같은 일이 이미 있으면 바로 발급하지 않고 바꿀지 묻는다. 바꾸면 새 위임을 먼저 발급한 뒤 기존 것을 거둔다(맡긴 일이 비는 틈이 없게).
   const issue = async () => {
     if (!device || !valid) return;
+    if (same.length > 0 && !replace) { setReplace(true); return; }
     setBusy(true); setMsg(null);
-    try { await api.issue(await signMandate(device, buildMandate(d, device.publicKeyId))); onDone(); } catch (e) { setMsg(`맡기지 못했어요 (${(e as Error).message})`); }
+    try {
+      await api.issue(await signMandate(device, buildMandate(d, device.publicKeyId)));
+      for (const m of same) await api.revoke(m.mandate.mandateId).catch(() => null);
+      onDone();
+    } catch (e) { setMsg(`맡기지 못했어요 (${(e as Error).message})`); }
     setBusy(false);
   };
   return (
@@ -325,7 +339,9 @@ function Delegate({ initial, device, merchants, onDone }: { initial: string; dev
           <p className="sentence">AI 에이전트는 <em>{toSentence(preview, merchants)}</em> 결제할 수 있어요.</p>
           <p className="small muted" style={{ margin: "12px 2px 16px", lineHeight: 1.6 }}>{stepUpSentence(preview)}. 카드번호·비밀번호는 넘기지 않아요. 언제든 홈에서 거둘 수 있어요.</p>
           {msg && <div className="alert err"><h3>{msg}</h3></div>}
-          <button className="btn dark" disabled={busy || !valid} onClick={issue}>내 기기 키로 서명하고 맡기기</button>
+          {replace && same.length > 0 && <div className="alert" style={{ marginBottom: 10 }}><h3>이미 같은 일을 맡겼어요</h3><p className="small muted" style={{ margin: "4px 0 0" }}>{toSentence(same[0]!.mandate, merchants)}. 새 조건으로 바꾸면 기존 위임은 거둬요.</p></div>}
+          <button className="btn dark" disabled={busy || !valid} onClick={issue}>{replace && same.length > 0 ? "기존 것 거두고 새 조건으로 맡기기" : "내 기기 키로 서명하고 맡기기"}</button>
+          {replace && same.length > 0 && <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => setReplace(false)}>취소</button>}
           {!valid && <p className="small muted" style={{ marginTop: 8 }}>한 달 한도는 한 번 한도보다 크거나 같아야 해요.</p>}
         </Card>
       </>}
