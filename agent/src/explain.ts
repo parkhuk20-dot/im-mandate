@@ -23,7 +23,7 @@ export function explanationOk(text: string, c: Comparison): boolean {
     && !/[{}]/.test(text.replaceAll("{pick}", "")); // 모르는 자리표시
 }
 
-/** 모델 설명. 3초에 끊고 재시도하지 않는다. 실패·검사 탈락이면 규칙 설명. */
+/** 모델 설명. 6초에 끊고 재시도하지 않는다. 실패·검사 탈락이면 규칙 설명. */
 export async function explain(c: Comparison, client?: Pick<Anthropic, "messages">, model?: string): Promise<Comparison["explanation"]> {
   const rule = ruleExplanation(c);
   if (!rule) return null;
@@ -33,7 +33,7 @@ export async function explain(c: Comparison, client?: Pick<Anthropic, "messages"
       model, max_tokens: 250,
       system: "너는 은행 앱의 설명 문구 작성자다. 입력 JSON의 factors는 규칙이 계산한 결과다. 무엇이 이 선택에 영향을 줬는지 한두 문장, 존댓말로 쉽게 풀어 써라. {pick}은 고른 것의 이름 자리이니 그대로 두어라. 입력에 없는 숫자·사실을 더하지 말고, 결제가 끝났다고 말하지 마라. 문장만 출력하라.",
       messages: [{ role: "user", content: JSON.stringify({ factors: c.factors }) }],
-    }, { signal: AbortSignal.timeout(3000), maxRetries: 0 });
+    }, { signal: AbortSignal.timeout(6000), maxRetries: 0 }); // 실측 약 3초(copa 중계). 넘기면 규칙 설명
     const text = r.content.map((x) => (x.type === "text" ? x.text : "")).join("").trim();
     return explanationOk(text, c) ? { text: fill(text, c), by: "model" } : { text: rule, by: "rule" };
   } catch { return { text: rule, by: "rule" }; }
