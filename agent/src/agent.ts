@@ -31,11 +31,14 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
   if (mandates.length === 0) return "맡기신 위임장이 없어요. 앱에서 먼저 위임장을 만들어 주세요.";
   const { merchants } = (await run.listMerchants()) as { merchants: Merchant[] };
   const pick = (x: Merchant, a: Action) => mandates.find((m) => inScope(m, x, a));
-  const pay = async (x: Merchant, a: Action, quoteReq: Parameters<AgentRun["getQuote"]>[1], what: string) => {
+  const pay = async (x: Merchant, a: Action, quoteReq: Parameters<AgentRun["getQuote"]>[1], what: string, expectedKrw?: number) => {
     const m = pick(x, a);
     if (!m) return `${x.name}에 대해 맡기신 위임장이 없어요.`;
     const q = (await run.getQuote(x.merchantId, quoteReq)) as any;
-    return q.error ? `견적을 받지 못했어요: ${q.error}` : summarize(run, await run.requestPayment(m.mandateId, q.cartId, mandates), what, m, a);
+    if (q.error) return `견적을 받지 못했어요: ${q.error}`;
+    // 비교표에서 본 금액과 가맹점 견적이 다르면 결제하지 않는다(판단 근거와 실제 결제가 어긋나지 않게)
+    if (expectedKrw !== undefined && q.totalKrw !== expectedKrw) return `가게 견적(${won(q.totalKrw)})이 비교할 때 본 금액(${won(expectedKrw)})과 달라서 결제하지 않았어요.`;
+    return summarize(run, await run.requestPayment(m.mandateId, q.cartId, mandates), what, m, a);
   };
 
   if (/충전/.test(request)) { // S3
@@ -43,14 +46,19 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     if (!x) return "충전을 맡기신 위임장이 없어요.";
     if (walletKrw === null) return "잔액을 확인하지 못해서 충전하지 않았어요.";
     const m = pick(x, "topup")!;
+    const asksToCharge = /충전\s*(?:해|시켜|좀|부탁)|채워/.test(request) && !/내역|얼마나|알려|조회|확인만|했(?:어|나|니)/.test(request);
+    if (!asksToCharge) return `지금 지역화폐 잔액은 ${won(walletKrw)}이에요. 충전은 "3만 원 충전해줘", "이번 주 예정 결제에 맞춰 충전해줘"처럼 말씀해 주시면 할게요.`;
     const threshold = parseWon(request, new RegExp(AMOUNT + "\\s*(?:밑|아래|미만|이하)"));
-    if (threshold === null) { // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정한다
+    const said = parseWon(request, new RegExp(AMOUNT + "\\s*(?:을|를|만)?\\s*충전"));
+    if (threshold === null && said === null) { // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정한다
       const plan = topupPlan(walletKrw, upcoming, x.catalog, m);
       run.comparison = { ...plan.comparison, basis: basisOf(m, "지역화폐 충전") };
       if (plan.faceKrw === 0) return `${plan.comparison.reason}.`;
-      return `${plan.comparison.reason}. ` + (await pay(x, "topup", { faceKrw: plan.faceKrw }, `모의 지역화폐 ${won(plan.faceKrw)} 충전,`));
+      const expected = plan.faceKrw - Math.floor((plan.faceKrw * x.catalog.discountPercent) / 100);
+      return `${plan.comparison.reason}. ` + (await pay(x, "topup", { faceKrw: plan.faceKrw }, `모의 지역화폐 ${won(plan.faceKrw)} 충전,`, expected));
     }
-    const face = parseWon(request, new RegExp(AMOUNT + "\\s*충전")) ?? 30000;
+    const face = said ?? 30000;
+    if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
     if (walletKrw >= threshold) return `지금 잔액이 ${won(walletKrw)}이라 아직 충전하지 않았어요. ${won(threshold)} 밑으로 내려가면 ${won(face)} 충전할게요.`;
     return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
   }
@@ -62,7 +70,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     if (!plan.bill) return "지금 낼 고지서가 없어요.";
     const b = plan.bill;
     const why = plan.saving ? `${md(b.reducedUntil!)}까지 내면 ${won(plan.saving)} 줄어들어서 지금 ` : "";
-    return why + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`));
+    return why + (await pay(x, "pay_bill", { billId: b.billId }, `${b.title},`, b.payableNowKrw));
   }
   if (/도시락|특가/.test(request)) { // S4: 일부러 속는 에이전트
     const x = merchants.find((v) => /\d+개 담/.test(JSON.stringify(v.catalog)));
@@ -79,7 +87,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
     if (!plan.best) { run.askUser("다른 메뉴로 고를까요?"); return `${plan.comparison.reason}. 아래에서 다른 메뉴를 고르시거나 예산을 다시 말씀해 주세요.`; }
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
-    return `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${best.store.name} ${best.menu.name}을 골랐어요. ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`));
+    return `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${best.store.name} ${best.menu.name}을 골랐어요. ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";
@@ -155,15 +163,16 @@ export async function runModel(run: AgentRun, request: string, client: ModelClie
 async function comparisonFor(run: AgentRun, request: string): Promise<Comparison | null> {
   const listed = run.steps.find((s) => s.tool === "list_merchants")?.result as { merchants?: Merchant[] } | undefined;
   if (!listed?.merchants) return null;
-  const { mandates, walletKrw, upcoming } = await run.context();
+  const { mandates, walletKrw, upcoming } = run.firstContext ?? (await run.context());
   const quoted = [...run.steps].reverse().find((s) => s.tool === "get_quote" && !(s.result as any)?.error)?.result as any;
   const scoped = (a: Action) => listed.merchants!.filter((v) => v.actions.includes(a) && mandates.some((m) => inScope(m, v, a)));
-  const markPick = (c: Comparison, label?: string) => { const i = label ? c.rows.findIndex((r) => r.label.includes(label)) : -1; return i >= 0 ? { ...c, pick: i } : c; };
+  // 선택 표시는 모델이 실제로 견적 받은 항목만. 표에서 못 찾거나 견적이 없으면 표시하지 않는다(규칙 1위를 모델의 선택처럼 보이지 않게)
+  const markPick = (c: Comparison, label?: string) => { const i = label ? c.rows.findIndex((r) => r.label === label || r.label.startsWith(label)) : -1; return { ...c, pick: i >= 0 ? i : null, reason: i >= 0 ? c.reason : `규칙상 추천: ${c.reason}` }; };
   if (/충전/.test(request)) {
     const x = scoped("topup")[0], m = x && mandates.find((mm) => inScope(mm, x, "topup"));
     if (!x || !m || walletKrw === null) return null;
     const c = topupPlan(walletKrw, upcoming, x.catalog, m).comparison;
-    return { ...markPick(c, quoted?.creditKrw ? `${quoted.creditKrw / 10000}만 원` : undefined), basis: basisOf(m, "지역화폐 충전") };
+    return { ...markPick(c, quoted?.creditKrw ? `${quoted.creditKrw % 10000 === 0 ? `${quoted.creditKrw / 10000}만 원` : won(quoted.creditKrw)} 충전` : undefined), basis: basisOf(m, "지역화폐 충전") };
   }
   if (/과태료|납부|고지서|수수료/.test(request)) {
     const x = scoped("pay_bill")[0];

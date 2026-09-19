@@ -71,8 +71,10 @@ export function topupDef(): MerchantDef {
   merchantId: "topup-mock", name: "모의 지역화폐 충전소", category: "local_currency", action: "topup", port: 8802,
   catalog: (now) => ({ discountPercent: TOPUP_DISCOUNT_PERCENT, faceKrw: { min: 10000, max: 300000, step: 10000 }, monthlyCapKrw: TOPUP_MONTHLY_CAP_KRW,
     boughtThisMonthKrw: bought.filter((b) => b.month === monthOf(now)).reduce((s, b) => s + b.faceKrw, 0), notice: "모의 할인율·한도다. 실제 지역화폐의 할인율·한도와 무관하다." }),
-  quote: (b) => {
-    const face = Number.isInteger(b.faceKrw) && (b.faceKrw as number) >= 10000 && (b.faceKrw as number) <= 300000 && (b.faceKrw as number) % 10000 === 0 ? (b.faceKrw as number) : bad("faceKrw: 10,000~300,000, 1만 원 단위");
+  quote: (b, now) => {
+    const face0 = Number.isInteger(b.faceKrw) && (b.faceKrw as number) >= 10000 && (b.faceKrw as number) <= 300000 && (b.faceKrw as number) % 10000 === 0 ? (b.faceKrw as number) : bad("faceKrw: 10,000~300,000, 1만 원 단위");
+    const boughtKrw = bought.filter((x) => x.month === monthOf(now)).reduce((sum, x) => sum + x.faceKrw, 0);
+    const face = boughtKrw + face0 > TOPUP_MONTHLY_CAP_KRW ? bad(`월 구매한도 초과(이번 달 ${boughtKrw}원 구매)`) : face0;
     return { items: [{ sku: "topup", name: "모의 지역화폐 충전", unitPriceKrw: face, qty: 1 }], fees: [], discountKrw: Math.floor((face * TOPUP_DISCOUNT_PERCENT) / 100), creditKrw: face, billRef: null, fulfillment: { type: "none", addressRef: null } };
   },
   onConfirmed: (cart) => { bought.push({ month: monthOf(cart.issuedAt), faceKrw: cart.creditKrw ?? 0 }); },

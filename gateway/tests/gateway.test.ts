@@ -182,6 +182,7 @@ test("같은 고지서를 다른 견적으로 다시 내면 BILL_ALREADY_PAID. �
   assert.equal(r.body.decision, "DENIED"); assert.equal(r.body.reason, "BILL_ALREADY_PAID");
   assert.deepEqual(await t.wallet(), before);
   assert.equal((await t.pay(m.mandateId, t.quote("gov-mock", { unitPriceKrw: 1_000 }))).body.decision, "APPROVED"); // 다른 고지서는 된다
+  assert.equal((await t.pay(m.mandateId, t.quote("gov-mock", { unitPriceKrw: 1_000, billRef: null }))).body.reason, "CART_BILL_REF_MISSING"); // 고지서 참조 없는 납부 견적은 중복 검사를 비껴가므로 거절
 }));
 
 test("기록 실패 시 결제 중단: records INSERT가 실패하면 500, 잔액·결제 행 그대로. 복구 뒤 같은 멱등키로 승인", withApp(async (t) => {

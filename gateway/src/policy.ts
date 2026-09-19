@@ -46,7 +46,7 @@ export function evaluate(i: PolicyInput): Verdict {
     /* ② */ () => (i.chain === "UNAVAILABLE" ? "CHAIN_UNAVAILABLE" : i.chain === "UNKNOWN" ? "MANDATE_NOT_ON_CHAIN" : i.chain !== "ACTIVE" || i.dbStatus !== "ACTIVE" ? "MANDATE_REVOKED" : null),
     /* ③ */ () => (t < Date.parse(m.validFrom) ? "MANDATE_NOT_YET_VALID" : t >= Date.parse(m.validUntil) ? "MANDATE_EXPIRED" : null),
     /* ④ */ () => (!merchant ? "MERCHANT_UNKNOWN" : inScope(m, merchant, c.action)),
-    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : !creditOk(c) ? "CART_CREDIT_INVALID" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : i.billPaidBefore ? "BILL_ALREADY_PAID" : null),
+    /* ⑤ */ () => (!i.cartSigOk ? "CART_SIGNATURE_INVALID" : cartTotal(c) !== total ? "CART_TOTAL_MISMATCH" : !creditOk(c) ? "CART_CREDIT_INVALID" : c.action === "pay_bill" && !c.billRef?.billId ? "CART_BILL_REF_MISSING" : t >= Date.parse(c.expiresAt) ? "CART_EXPIRED" : i.cartReplayed ? "CART_REPLAYED" : i.billPaidBefore ? "BILL_ALREADY_PAID" : null),
     /* ⑥ */ () => (!(Number.isSafeInteger(total) && total > 0) ? "INVALID_AMOUNT" : Math.max(total, c.creditKrw ?? 0) > m.limits.perTransactionKrw ? "PER_TX_LIMIT" : null),
     /* ⑦ */ () => (i.monthlyUsedKrw + total > m.limits.monthlyKrw ? "MONTHLY_LIMIT" : i.balances[fundingSource] < total ? "INSUFFICIENT_FUNDS" : null),
   ];

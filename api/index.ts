@@ -97,7 +97,9 @@ function saveBeforeEnd(res: ServerResponse, w: World, sid: string): () => Promis
   let done: Promise<void> | null = null;
   res.end = ((...a: unknown[]) => {
     // 배포본에는 1분 주기 앵커가 없다(요청이 없을 때 도는 프로세스가 없다). 쓰기마다 바로 확정해서 분쟁 화면이 "확정 전"에 머물지 않게 한다.
-    done = w.app.gateway.ledger.anchor().catch((e) => console.error("[deploy] 앵커 실패:", (e as Error).message)).then(() => push(w, sid)).catch((e) => console.error("[deploy] Redis 저장 실패:", (e as Error).message)).then(() => { end(...a); });
+    // 저장소가 멈춰도 응답·방문자 잠금이 영원히 묶이지 않게 8초에서 끊는다(그때는 다음 쓰기에서 다시 올린다)
+    const limit = <T,>(p: Promise<T>) => Promise.race([p, new Promise<void>((_, no) => setTimeout(() => no(new Error("8초 초과")), 8000).unref())]);
+    done = limit(w.app.gateway.ledger.anchor()).catch((e) => console.error("[deploy] 앵커 실패:", (e as Error).message)).then(() => limit(push(w, sid))).catch((e) => console.error("[deploy] Redis 저장 실패:", (e as Error).message)).then(() => { end(...a); });
     return res;
   }) as typeof res.end;
   return () => done ?? Promise.resolve();

@@ -54,11 +54,14 @@ export class AgentRun {
   }
 
   // 실행 전에 실행기가 읽어 모델에 주는 맥락. 도구가 아니다.
+  firstContext: Awaited<ReturnType<AgentRun["context"]>> | null = null; // 실행 시작 때의 상태(판단 카드는 이 기준)
   async context(): Promise<{ mandates: MandateView[]; walletKrw: number | null; upcoming: { name: string; amountKrw: number; dueDate: string }[] }> {
     const m = await this.gw("GET", "/agent/mandates"), mandates: MandateView[] = m.status === 200 ? m.body.mandates : [];
     if (mandates.length === 0) return { mandates, walletKrw: null, upcoming: [] }; // 잔액은 위임장이 있을 때만 볼 수 있다
     const w = await this.gw("GET", `/agent/wallet?mandateId=${encodeURIComponent(mandates[0]!.mandateId)}`);
-    return { mandates, walletKrw: w.status === 200 ? w.body.walletKrw : null, upcoming: w.status === 200 ? (w.body.upcoming ?? []) : [] };
+    const ctx = { mandates, walletKrw: w.status === 200 ? w.body.walletKrw : null, upcoming: w.status === 200 ? (w.body.upcoming ?? []) : [] };
+    this.firstContext ??= ctx;
+    return ctx;
   }
 
   async listMerchants() {
