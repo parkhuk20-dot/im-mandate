@@ -306,7 +306,8 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
   if (mode === "claude") run.textScanner = (items) => modelScanner(llm(), MODEL)(items); // 가맹점 지시문 탐지: 모델은 규칙 탐지에 표시를 더할 수만 있다
   run.allowPayment = paymentAsked(request); run.maxPayments = 1; // 한 요청에 결제 한 건(이중 방어, 안전 검토 7차 L1) // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
-  const byRules = mode === "mock" || /충전/.test(request) || BILL_WORDS.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
+  const byRules = mode === "mock" || /충전/.test(request) || BILL_WORDS.test(request) || ORDER_WORDS.test(request);
+  if (!byRules) run.noBills = true; // 모델 경로에서는 고지서를 내지 않는다(납부 단어 목록에 없는 말로 들어온 요청 대비) // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
   // 조건 구조화: 규칙 경로(배달·납부·충전)의 첫 요청에서만 모델을 부른다(선택 버튼 단계는 규칙만). 실패하면 규칙만.
   let cond = ruleConditions(request, run.clockNow());

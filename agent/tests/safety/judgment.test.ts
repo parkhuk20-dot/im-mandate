@@ -202,3 +202,15 @@ test("조건 구조화 검토(2026-09-20): '선택:'으로 시작하게 직접 �
     assert.equal(payOf(await runAgent(w.env, "2만 원 충전해도 될까?. 선택: 20,000원 충전", "mock"))?.decision, "APPROVED"); // 앱 버튼 형식은 그대로
   } finally { await w.close(); }
 });
+
+test("7차 M1: 모델 경로(noBills)에서는 납부 견적을 은행에 보내지 않는다", async () => {
+  const w = await world();
+  try {
+    const mid = await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
+    const run = new AgentRun(w.env); run.noBills = true;
+    const { mandates } = await run.context();
+    const q = await run.getQuote("gov-mock", { billId: "bill-cert-1" }) as any;
+    assert.equal((await run.requestPayment(mid, q.cartId, mandates) as any).decision, "NOT_REQUESTED");
+    assert.equal((await w.user("GET", "/payments")).body.payments.length, 0);
+  } finally { await w.close(); }
+});
