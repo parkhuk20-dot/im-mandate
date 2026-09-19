@@ -11,6 +11,8 @@ export type RunResult = { mode: "mock" | "claude"; model: string; promptHash: st
 type Merchant = { merchantId: string; name: string; category: string; actions: Action[]; catalog: any };
 
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
+// 받침에 따라 을/를
+const eul = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}을` : `${w}를`; };
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
 const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? Math.round(Number(m[1]) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)) : null; };
 const CUISINE_WORDS = /중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|피자|햄버거/;
@@ -108,7 +110,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     run.comparison = { ...plan.comparison, basis: basisOf(pick(allowed[0]!, "order"), "배달 주문") };
     if (!plan.best) { run.askUser("다른 메뉴로 고를까요?"); return `${plan.comparison.reason}. 아래에서 다른 메뉴를 고르시거나 예산을 다시 말씀해 주세요.`; }
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
-    return `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${best.store.name} ${best.menu.name}을 골랐어요. ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
+    return `${plan.comparison.rows.length}개 메뉴를 가격·배달비·도착시간·할인${plan.pref ? `·선호(${plan.pref})` : ""}로 비교해 ${eul(`${best.store.name} ${best.menu.name}`)} 골랐어요. ` + (await pay(v, "order", { items: [{ sku: best.menu.sku, qty: 1 }] }, `${best.menu.name} 주문`, best.total));
   }
   run.askUser("무엇을 도와드릴까요? 주문, 충전, 납부 중에서 말씀해 주세요.");
   return "어떤 일을 맡기시는지 잘 모르겠어요.";

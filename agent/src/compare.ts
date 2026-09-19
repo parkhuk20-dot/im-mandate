@@ -56,7 +56,7 @@ export function orderPlan(request: string, merchants: { merchantId: string; cata
   const minTotal = Math.min(...within.map((o) => o.total)), minEta = Math.min(...within.map((o) => o.eta)), maxDisc = Math.max(0, ...within.map((o) => o.store.localCurrencyDiscountKrw));
   const score = (o: OrderOption) => round1(w.price * (minTotal / o.total) + w.eta * (minEta / o.eta) + w.pref * (wants(o) ? 1 : 0) + w.disc * (maxDisc ? o.store.localCurrencyDiscountKrw / maxDisc : 0));
   const scored = all.map((o) => ({ o, score: o.total <= budget ? score(o) : null }))
-    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.o.total - b.o.total || a.o.eta - b.o.eta);
+    .sort((a, b) => Number(wants(b.o) && b.score !== null) - Number(wants(a.o) && a.score !== null) || (b.score ?? -1) - (a.score ?? -1) || a.o.total - b.o.total || a.o.eta - b.o.eta); // 선호에 맞는 것 먼저
   const eligible = scored.filter((x) => x.score !== null && wants(x.o));
   const best = eligible[0] ?? null;
   const prefLabel = named.length ? named[0]!.menu.name : dish ? word : pref;
