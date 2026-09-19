@@ -109,6 +109,9 @@ const endOfDayKst = (now: string, plusDays: number) => nowKst(new Date(Date.pars
 export const demoBills = (now: string = nowKst()): Bill[] => [
   { billId: "bill-parking-1", title: "주정차 위반 과태료", amountKrw: 40000, reducedAmountKrw: 32000, reducedUntil: endOfDayKst(now, 7), discountRatePercent: 20, discountBasis: "의견제출기한 안 자진납부 감경(질서위반행위규제법 제18조, 모의 값)", dueDate: endOfDayKst(now, 43), status: "UNPAID" },
   { billId: "bill-cert-1", title: "증명서 발급 수수료", amountKrw: 1000, reducedAmountKrw: null, reducedUntil: null, discountRatePercent: null, discountBasis: null, dueDate: endOfDayKst(now, 29), status: "UNPAID" },
+  // 감경(할인) 기간이 이미 끝난 고지서, 감경 없이 기한이 임박한 고지서. AI의 "사용자 확인 필요"·"지금 납부 추천(기한 임박)" 판단을 보여 주기 위한 모의 값이다
+  { billId: "bill-car-1", title: "자동차세 연납", amountKrw: 45000, reducedAmountKrw: 42000, reducedUntil: endOfDayKst(now, -3), discountRatePercent: null, discountBasis: "연납 신청 기간 할인(모의 값, 기간 종료)", dueDate: endOfDayKst(now, 20), status: "UNPAID" },
+  { billId: "bill-resident-1", title: "주민세(개인분)", amountKrw: 10000, reducedAmountKrw: null, reducedUntil: null, discountRatePercent: null, discountBasis: null, dueDate: endOfDayKst(now, 5), status: "UNPAID" },
 ];
 
 // ---------- 공통 서버 ----------

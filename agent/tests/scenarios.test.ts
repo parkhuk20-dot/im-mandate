@@ -174,7 +174,19 @@ test("선택을 바꿔도 마지막 선택대로, 연결계좌 결제(할인 없
 
     // 고지서 2건: 목록 + "2개 모두 납부하기" → 둘 다 납부
     await w.issue({ merchantIds: ["gov-mock"], categories: [], actions: ["pay_bill"] }, 50_000, 100_000, 40_000);
-    const list = await runAgent(w.env, "밀린 고지서 내줘", "mock");
+    // 고지서 4건: 감경 여부·기한으로 세 가지 판단(지금 납부 추천 / 사용자 확인 필요 / 지금 낼 필요 없음), 3건 이상이면 "모두 납부" 없음
+    const four = await runAgent(w.env, "밀린 고지서 내줘", "mock");
+    assert.equal(pay(four), undefined);
+    assert.match(four.message, /지금 납부 추천 2건 · 사용자 확인 필요 1건 · 지금 낼 필요 없음 1건/);
+    assert.match(four.message, /자동차세 연납 \(45,000원 · 사용자 확인 필요: 감경 기간이/);
+    assert.match(four.message, /증명서 발급 수수료 \(1,000원 · 지금 낼 필요 없음/);
+    assert.doesNotMatch(four.message, /모두 납부/);
+    assert.equal(pay(await runAgent(w.env, "자동차세 연납 내줘", "mock")), undefined); // 감경이 끝난 고지서는 명령이어도 한 번 묻는다
+    assert.equal(pay(await runAgent(w.env, "밀린 고지서 내줘. 선택: 주민세(개인분)", "mock"))?.decision, "APPROVED");
+    const car = pay(await runAgent(w.env, "밀린 고지서 내줘. 선택: 자동차세 연납", "mock")); // 45,000원 > 다시 묻는 기준 40,000원 → 은행 확인
+    assert.equal(car?.decision, "STEP_UP_REQUIRED"); assert.equal((await w.approve(car.paymentId)).body.decision, "APPROVED");
+    await new AgentRun(w.env).resume(car.paymentId); // 승인 뒤 가맹점 확정(앱이 하는 일)
+    const list = await runAgent(w.env, "밀린 고지서 내줘", "mock"); // 2건 남음
     assert.equal(pay(list), undefined); assert.match(list.message, /3\. 2개 모두 납부하기 \(33,000원\)/);
     const both = await runAgent(w.env, "밀린 고지서 내줘. 선택: 2개 모두 납부하기", "mock");
     assert.equal(both.steps.filter((s) => s.tool === "request_payment" && (s.result as any).decision === "APPROVED").length, 2, both.message);
