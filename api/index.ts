@@ -17,6 +17,7 @@ import type { CartMandate, MerchantEntry } from "../ledger/src/types.ts";
 import { allDefs, createMerchant } from "../merchants/src/merchants.ts";
 import { runAgent } from "../agent/src/agent.ts";
 import { AgentRun } from "../agent/src/tools.ts";
+import { judgeEnvOf, judgeGate, MAX_BODY_BYTES } from "./llm.ts";
 
 const DIR = "/tmp/im-mandate";
 const APP_TOKEN = process.env.AGENT_APP_TOKEN ?? "demo-app-token";
@@ -186,6 +187,30 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     });
   }
 
+  // 심사용 모델 중계: 내려받은 코드가 ANTHROPIC_BASE_URL로 이 주소를 쓰면 진짜 키 없이 Claude를 쓴다(api/llm.ts 참고)
+  if (path.startsWith("/llm/")) {
+    let raw = "";
+    if (req.body !== undefined) raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+    else for await (const c of req) { raw += c; if (raw.length > MAX_BODY_BYTES) return json(res, 413, { error: { type: "too_large", message: "요청이 너무 크다" } }); }
+    const g = judgeGate(path, req.method ?? "GET", String(req.headers["x-api-key"] ?? "") || undefined, raw, judgeEnvOf(process.env));
+    if (!g.ok) return json(res, g.status, { type: "error", error: { type: "judge_relay", message: g.error } });
+    if (redis) { // 접속 코드 하나에 대한 분·일 호출 횟수 제한
+      const day = `im-mandate:llm:${g.day}`, min = `im-mandate:llm:${g.day}:${new Date().getUTCHours()}:${new Date().getUTCMinutes()}`;
+      const [d, m] = await Promise.all([redis.incr(day), redis.incr(min)]);
+      await Promise.all([redis.expire(day, 3 * 86400), redis.expire(min, 120)]);
+      if (Number(d) > g.perDay) return json(res, 429, { type: "error", error: { type: "judge_relay", message: `오늘 쓸 수 있는 횟수(${g.perDay}회)를 다 썼다. 내일 다시 쓰거나 각자 API 키를 넣는다. 키 없이도 모의 모드로 돈다` } });
+      if (Number(m) > g.perMinute) return json(res, 429, { type: "error", error: { type: "judge_relay", message: "잠깐 사이 호출이 너무 많다. 1분 뒤에 다시 시도한다" } });
+    }
+    const up = await fetch(`${process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com"}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY!, "anthropic-version": String(req.headers["anthropic-version"] ?? "2023-06-01") },
+      body: JSON.stringify(g.body),
+    });
+    const text = await up.text(); // 상류 응답은 그대로 돌려준다(키는 절대 싣지 않는다)
+    res.writeHead(up.status, { "content-type": up.headers.get("content-type") ?? "application/json" });
+    return res.end(text);
+  }
+
   if (path === "/agent/run" || path === "/agent/resume") {
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (req.headers["x-app-token"] !== APP_TOKEN) return json(res, 401, { error: "unauthorized" });
@@ -196,7 +221,8 @@ export default async function handler(req: IncomingMessage & { body?: unknown },
     const env = { gatewayUrl: `${base}/api/gw`, agentToken: `agent.${sid}` };
     if (path === "/agent/resume") return typeof b.paymentId === "string" ? json(res, 200, await new AgentRun(env).resume(b.paymentId)) : json(res, 400, { error: "bad input" });
     if (typeof b.request !== "string" || b.request.length < 1 || b.request.length > 300) return json(res, 400, { error: "bad input" });
-    const mode = process.env.ANTHROPIC_API_KEY && process.env.AGENT_MODE !== "mock" && b.mode !== "mock" ? "claude" : "mock";
+    // 공개 배포본은 기본이 모의 모드다. 키가 있어도 방문자마다 모델을 부르면 키 소유자에게 비용이 간다(AGENT_MODE=claude로 명시할 때만 켠다).
+    const mode = process.env.ANTHROPIC_API_KEY && process.env.AGENT_MODE === "claude" && b.mode !== "mock" ? "claude" : "mock";
     return json(res, 200, await runAgent(env, b.request, mode));
   }
   return json(res, 404, { error: "not found" });

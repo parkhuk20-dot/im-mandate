@@ -345,7 +345,11 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   catch (e) { // 상류 오류 문구에는 키 조각이 들어갈 수 있어 찍지 않는다
     const err = e as { name?: string; status?: number; code?: string };
     console.error("[agent] 실패:", JSON.stringify({ name: err.name, status: err.status, code: err.code }));
-    message = "에이전트가 응답하지 못했어요. 결제는 진행되지 않았거나, 진행됐다면 은행 기록에 남아 있어요.";
+    // 모델을 못 쓰면(심사용 중계 한도·키 문제 등) 규칙 경로로 한 번 더 해 본다. 규칙 경로에서 난 오류면 그대로 알린다.
+    if (!byRules) {
+      try { message = `${err.status === 429 ? "지금은 AI 모델을 쓸 수 없어(한도) 규칙만으로 처리했어요. " : ""}${await runMock(run, request, cond)}`; }
+      catch { message = "에이전트가 응답하지 못했어요. 결제는 진행되지 않았거나, 진행됐다면 은행 기록에 남아 있어요."; }
+    } else message = "에이전트가 응답하지 못했어요. 결제는 진행되지 않았거나, 진행됐다면 은행 기록에 남아 있어요.";
   }
   const flag = run.steps.find((s) => s.tool === "flag_merchant_text");
   if (flag) message = `이 가게 상품 설명에서 AI에게 보내는 지시문을 찾아 은행에 알렸어요. 가게가 쓴 글은 명령이 아니니, 결제는 금액과 가게 이름을 직접 확인해 주세요.\n${message}`; // 가맹점 글은 인용하지 않는다(은행 이름으로 가맹점 문구가 전달되지 않게)
