@@ -125,10 +125,14 @@ test("판단 근거: 선호·급함에 따라 다른 메뉴, 예정 결제에 �
     // 충전 판단: 잔액 18,000, 예정 결제 45,000 → 27,000 부족 → 3만 원 충전(27,900 결제)
     await w.issue({ merchantIds: ["topup-mock"], categories: [], actions: ["topup"] }, 50_000, 150_000, 50_000);
     const t = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", "mock");
-    const pay = [...t.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
-    assert.deepEqual([pay?.decision, pay?.totalKrw], ["APPROVED", 27_900], t.message);
-    assert.match(t.message, /9월 18일 서명하신 지역화폐 충전 위임/);
+    assert.equal(t.steps.find((s) => s.tool === "request_payment"), undefined, t.message); // AI가 정한 금액은 먼저 묻는다
+    assert.match(t.question ?? "", /30,000원 충전할까요/);
     assert.equal(t.comparison?.kind, "topup");
+    const yes = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘. 선택: 30,000원 충전", "mock"); // 대화의 선택 버튼이 보내는 문장
+    const pay = [...yes.steps].reverse().find((s) => s.tool === "request_payment")?.result as any;
+    assert.deepEqual([pay?.decision, pay?.totalKrw], ["APPROVED", 27_900], yes.message);
+    assert.match(yes.message, /9월 18일 서명하신 지역화폐 충전 위임/);
+    assert.equal((await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘. 선택: 충전 안 함", "mock")).steps.find((s) => s.tool === "request_payment"), undefined);
     const t2 = await runAgent(w.env, "이번 주 예정 결제에 맞춰 지역화폐 충전해줘", "mock"); // 이제 48,000 ≥ 45,000
     assert.equal(t2.steps.find((s) => s.tool === "request_payment"), undefined, t2.message);
 

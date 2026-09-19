@@ -14,6 +14,9 @@ const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
 const parseWon = (s: string, re: RegExp) => { const m = s.match(re); return m ? Math.round(Number(m[1]) * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)) : null; };
 const CUISINE_WORDS = /중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|피자|햄버거/;
+// "1만 원", "만원", "10,000원", "3만 원어치"를 읽는다. 숫자가 없고 "만/천"만 있으면 1만/1천.
+const SAID = /(\d[\d,]*(?:\.\d+)?)?\s*(만|천)?\s*원(?:어치)?\s*(?:을|를|만|정도|쯤)?\s*충전/;
+const saidWon = (s: string) => { const m = s.match(SAID); if (!m || (!m[1] && !m[2])) return null; const n = m[1] ? Number(m[1].replace(/,/g, "")) : 1; return Math.round(n * (m[2] === "만" ? 10000 : m[2] === "천" ? 1000 : 1)); };
 const AMOUNT = "(\\d+(?:\\.\\d+)?)\\s*(만|천)?\\s*원";
 
 const KIND = { order: "배달 주문", topup: "지역화폐 충전", pay_bill: "납부" } as const;
@@ -49,13 +52,17 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
     const asksToCharge = /충전\s*(?:해|시켜|좀|부탁)|채워/.test(request) && !/내역|얼마나|알려|조회|확인만|했(?:어|나|니)/.test(request);
     if (!asksToCharge) return `지금 지역화폐 잔액은 ${won(walletKrw)}이에요. 충전은 "3만 원 충전해줘", "이번 주 예정 결제에 맞춰 충전해줘"처럼 말씀해 주시면 할게요.`;
     const threshold = parseWon(request, new RegExp(AMOUNT + "\\s*(?:밑|아래|미만|이하)"));
-    const said = parseWon(request, new RegExp(AMOUNT + "\\s*(?:을|를|만)?\\s*충전"));
-    if (threshold === null && said === null) { // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정한다
+    if (/충전\s*안\s*함|충전하지\s*마|취소/.test(request)) return "충전하지 않을게요.";
+    const said = saidWon(request);
+    if (threshold === null && said === null) {
+      // 판단형: 현재 잔액 + 예정 결제 + 충전 혜택 + 월 한도를 비교해 금액을 정하되, AI가 정한 금액은 결제하지 않고 한 번 확인받는다.
+      // 사용자가 금액을 말하지 않았으므로(또는 금액을 읽지 못했으므로) 확인 없이 돈을 움직이지 않는다.
       const plan = topupPlan(walletKrw, upcoming, x.catalog, m);
       run.comparison = { ...plan.comparison, basis: basisOf(m, "지역화폐 충전") };
       if (plan.faceKrw === 0) return `${plan.comparison.reason}.`;
       const expected = plan.faceKrw - Math.floor((plan.faceKrw * x.catalog.discountPercent) / 100);
-      return `${plan.comparison.reason}. ` + (await pay(x, "topup", { faceKrw: plan.faceKrw }, `모의 지역화폐 ${won(plan.faceKrw)} 충전,`, expected));
+      run.askUser(`${won(plan.faceKrw)} 충전할까요?`);
+      return `${plan.comparison.reason}. ${won(plan.faceKrw)} 충전(${won(expected)} 결제)할까요?\n1. ${won(plan.faceKrw)} 충전\n2. 충전 안 함`;
     }
     const face = said ?? 30000;
     if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로

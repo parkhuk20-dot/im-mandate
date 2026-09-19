@@ -96,3 +96,20 @@ test("C: 같은 고지서 단계 상승 두 건을 모두 승인하면 두 번�
     assert.equal((await w.wallet()).accountKrw, 500_000 - 32_000);
   } finally { await w.close(); }
 });
+
+test("A·B 재검토: 금액 표현이 달라도 말한 금액만, 질문·판단형은 결제 없이 먼저 묻는다", async () => {
+  const w = await world();
+  try {
+    await w.issue(TOPUP, 50_000, 150_000, 50_000);
+    for (const [q, face] of [["1만 원어치 충전해줘", 10_000], ["만원 충전해줘", 10_000], ["10,000원 충전해줘", 10_000]] as const) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal((r.steps.find((s: any) => s.tool === "get_quote")?.args as any)?.faceKrw, face, `${q} → ${r.message}`);
+    }
+    const before = await w.wallet();
+    for (const q of ["충전해야 할까?", "얼마 충전해야 해?", "충전해도 돼?", "알아서 충전해줘"]) {
+      const r = await runAgent(w.env, q, "mock");
+      assert.equal(payOf(r), undefined, `${q} → ${r.message}`);
+    }
+    assert.deepEqual(await w.wallet(), before);
+  } finally { await w.close(); }
+});
