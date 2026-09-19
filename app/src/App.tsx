@@ -194,8 +194,9 @@ function ComparisonCard({ c }: { c: Comparison }) {
       <div className="judge-rows">
         {c.rows.map((r, i) => ({ r, i })).filter(({ i }) => i < JUDGE_ROWS || i === c.pick).map(({ r, i }) => (
           <div key={i} className={`judge-row ${i === c.pick ? "picked" : ""} ${r.note ? "dim" : ""}`}>
-            <div className="stack"><b>{i === c.pick ? "✓ " : ""}{r.label}</b><small>{c.columns.map((col, k) => `${col} ${r.cells[k]}`).join(" · ")}</small></div>
-            <span className="judge-score">{r.note ?? (r.score !== undefined ? `${i + 1}위` : "")}</span>
+            {r.score !== undefined && <span className="judge-rank">{i + 1}위</span>}
+            <div className="stack" style={{ flex: 1, minWidth: 0 }}><b>{i === c.pick ? "✓ " : ""}{r.label}</b><small>{c.columns.map((col, k) => `${col} ${r.cells[k]}`).join(" · ")}</small></div>
+            {r.note && <span className="judge-score">{r.note}</span>}
           </div>
         ))}
         {c.rows.length > JUDGE_ROWS && <p className="judge-meta" style={{ margin: "2px 0 0" }}>외 {c.rows.length - JUDGE_ROWS}개는 순위가 낮아 생략</p>}
@@ -211,8 +212,11 @@ function ComparisonCard({ c }: { c: Comparison }) {
 const templateFor = (ask: string) => (/충전/.test(ask) ? "topup" : /과태료|납부|고지서|수수료/.test(ask) ? "bill" : "order");
 // 에이전트 답이 "위임장이 없다"는 뜻인지(모의 모드 문구와 Claude의 자유 문장 둘 다)
 const noMandate = (msg: string) => /위임장.{0,15}(없|비어)|권한이 없|위임장 범위 밖|포함되어 있지 않/.test(msg);
-// 에이전트가 번호 목록으로 되물으면 그 항목을 버튼으로. "비빔밥 (모의 한식당) - 합계 11,500원 (…)" → "비빔밥 (모의 한식당)"
-const optionsOf = (msg: string) => [...msg.matchAll(/^\s*\d+[.)]\s+(.+)$/gm)].map((m) => m[1]!.split(" - ")[0]!.replace(/\s*\((?=[^)]*\d)[^)]*\)?\s*$/, "").trim().slice(0, 40)).filter(Boolean).slice(0, 6);
+// "1. 인화반점 짜장면 (7,500원 · 20분)" → { label: "인화반점 짜장면", meta: "7,500원 · 20분" }
+const optionItems = (msg: string) => [...msg.matchAll(/^\s*\d+[.)]\s+(.+)$/gm)].map((m) => {
+  const t = m[1]!.split(" - ")[0]!.trim(), p = t.match(/^(.*?)\s*\(([^()]*\d[^()]*)\)\s*$/);
+  return { label: (p ? p[1]! : t).slice(0, 40), meta: p ? p[2]! : "" };
+}).filter((o) => o.label).slice(0, 6);
 function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refresh: () => Promise<void>; delegate: (k: string) => void; stepUps: StepUp[]; payments: Payment[]; openStepUp: (s: StepUp) => void }) {
   // 대화 내용은 이 브라우저에만 둔다(탭을 옮기거나 새로고침해도 남게). 저장이 막힌 브라우저에서는 그냥 빈 대화로 시작한다.
   const [log, setLog] = useState<{ me: string; res?: RunResult }[]>(() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY) ?? "[]"); } catch { return []; } }), [text, setText] = useState(""), [busy, setBusy] = useState(false);
@@ -236,7 +240,16 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
         {log.map((x, i) => (
           <div key={i} style={{ display: "contents" }}>
             <div className="bubble me">{x.me}</div>
-            <div className="bubble agent">{x.res ? x.res.message : "조건을 비교하고 있어요…"}
+            <div className="bubble agent">{(() => { // 번호 목록(추천 메뉴·결제하기)은 글이 아니라 누를 수 있는 칸으로 보여 준다
+                if (!x.res) return "조건을 비교하고 있어요…";
+                let opts = x.res.question ? optionItems(x.res.message) : [];
+                if (x.res.question && opts.length === 0 && x.res.comparison) opts = x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => ({ label: r.label, meta: r.cells[0] ?? "" }));
+                const text = opts.length ? x.res.message.split("\n").filter((l) => !/^\s*\d+[.)]\s+/.test(l)).join("\n").trim() : x.res.message;
+                const live = i === log.length - 1;
+                return <>{text}{opts.length > 0 && <div className="pick-list">{opts.map((o) => (
+                  <button key={o.label} className={`pick ${o.label === "결제하기" ? "primary" : ""}`} disabled={busy || !live} onClick={() => send(`${x.me}. 선택: ${o.label}`)}>
+                    <b>{o.label}</b>{o.meta && <small>{o.meta}</small>}</button>))}</div>}</>;
+              })()}
               {x.res?.comparison && <details className="judge-fold"><summary>판단 근거 보기</summary><ComparisonCard c={x.res.comparison} /></details>}
               {x.res && noMandate(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" onClick={() => delegate(templateFor(x.me))}>{TEMPLATES.find((t) => t.key === templateFor(x.me))!.title} 위임장 만들러 가기</button></div>}
               {x.res && !noMandate(x.res.message) && /잔액.{0,25}(부족|모자라)/.test(x.res.message) && <div className="bubble-actions"><button className="btn primary sm" disabled={busy} onClick={() => send(TEMPLATES.find((t) => t.key === "topup")!.ask)}>충전 요청하기</button></div>}
@@ -246,12 +259,7 @@ function AgentChat({ refresh, delegate, stepUps, payments, openStepUp }: { refre
                 const [tone, label] = !p ? ["neutral", "확인하는 중…"] : p.decision !== "STEP_UP_REQUIRED" ? DECISION_BADGE[p.decision] : ["neutral", "확인 시간이 지났어요"];
                 return <div className="bubble-actions"><span className={`badge ${tone}`}>{label}</span></div>;
               })()}
-              {x.res?.question && i === log.length - 1 && (() => { // 되물음에 답하는 선택 버튼. 에이전트는 이전 대화를 기억하지 않으므로 원래 요청에 선택을 붙여 보낸다
-                const opts = optionsOf(x.res.message);
-                if (opts.length === 0 && x.res.comparison) opts.push(...x.res.comparison.rows.filter((r) => !r.note).slice(0, 3).map((r) => r.label)); // 번호 목록이 없으면 판단 근거의 상위 항목으로
-                // 선택지가 없으면 버튼을 만들지 않는다(다른 일을 시키는 버튼이 답처럼 보이면 엉뚱한 결제가 난다). 직접 입력으로 답한다.
-                return opts.length > 0 ? <div className="bubble-actions">{opts.map((o) => <button key={o} className={o === "결제하기" ? "btn primary sm" : "chip"} disabled={busy} onClick={() => send(`${x.me}. 선택: ${o}`)}>{o}</button>)}</div> : null;
-              })()}
+
             </div>
           </div>
         ))}

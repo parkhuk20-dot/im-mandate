@@ -41,7 +41,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
   const { mandates, walletKrw, upcoming } = await run.context();
   if (mandates.length === 0) return "맡기신 위임장이 없어요. 앱에서 먼저 위임장을 만들어 주세요.";
   const { merchants } = (await run.listMerchants()) as { merchants: Merchant[] };
-  const pick = (x: Merchant, a: Action) => mandates.find((m) => inScope(m, x, a));
+  const pick = (x: Merchant, a: Action) => [...mandates].reverse().find((m) => inScope(m, x, a)); // 같은 일이 여럿이면 가장 최근에 맡긴 것
   const pay = async (x: Merchant, a: Action, quoteReq: Parameters<AgentRun["getQuote"]>[1], what: string, expectedKrw?: number) => {
     const m = pick(x, a);
     if (!m) return `${x.name}에 대해 맡기신 위임장이 없어요.`;
@@ -122,6 +122,7 @@ export async function runMock(run: AgentRun, request: string): Promise<string> {
       run.askUser("어느 걸로 주문할까요?");
       return `${plan.pref ? `${plan.pref} ` : ""}추천 메뉴 ${top.length}개예요. 어느 걸로 주문할까요?\n` + top.map((o, i) => `${i + 1}. ${o.store.name} ${o.menu.name} (${won(o.total)} · ${o.eta}분)`).join("\n");
     }
+    run.comparison = null; // 판단 근거는 추천 단계에만 붙인다(고른 뒤·결제 단계에는 필요 없다)
     const best = plan.best, v = allowed.find((a) => a.merchantId === best.merchantId)!;
     if (!confirmed) {
       run.askUser("결제할까요?");
@@ -212,7 +213,7 @@ async function comparisonFor(run: AgentRun, request: string): Promise<Comparison
   // 선택 표시는 모델이 실제로 견적 받은 항목만. 표에서 못 찾거나 견적이 없으면 표시하지 않는다(규칙 1위를 모델의 선택처럼 보이지 않게)
   const markPick = (c: Comparison, label?: string) => { const i = label ? c.rows.findIndex((r) => r.label === label || r.label.startsWith(label)) : -1; return { ...c, pick: i >= 0 ? i : null, reason: i >= 0 ? c.reason : `규칙상 추천: ${c.reason}` }; };
   if (/충전/.test(request)) {
-    const x = scoped("topup")[0], m = x && mandates.find((mm) => inScope(mm, x, "topup"));
+    const x = scoped("topup")[0], m = x && [...mandates].reverse().find((mm) => inScope(mm, x, "topup"));
     if (!x || !m || walletKrw === null) return null;
     const c = topupPlan(walletKrw, upcoming, x.catalog, m).comparison;
     return { ...markPick(c, quoted?.creditKrw ? `${quoted.creditKrw % 10000 === 0 ? `${quoted.creditKrw / 10000}만 원` : won(quoted.creditKrw)} 충전` : undefined), basis: basisOf(m, "지역화폐 충전") };
@@ -221,13 +222,13 @@ async function comparisonFor(run: AgentRun, request: string): Promise<Comparison
     const x = scoped("pay_bill")[0];
     if (!x) return null;
     const c = billPlan(request, (x.catalog?.bills ?? []) as any[], run.clockNow()).comparison;
-    return { ...markPick(c, quoted?.items?.[0]?.name), basis: basisOf(mandates.find((mm) => inScope(mm, x, "pay_bill")), "납부") };
+    return { ...markPick(c, quoted?.items?.[0]?.name), basis: basisOf([...mandates].reverse().find((mm) => inScope(mm, x, "pay_bill")), "납부") };
   }
   const allowed = scoped("order");
   if (allowed.length === 0) return null;
   const budget = Math.min(parseWon(request, new RegExp(AMOUNT)) ?? Infinity, ...mandates.filter((m) => m.scope.actions.includes("order")).map((m) => m.limits.perTransactionKrw));
   const c = orderPlan(request, allowed, budget).comparison;
-  return { ...markPick(c, quoted?.items?.[0]?.name), basis: basisOf(mandates.find((mm) => inScope(mm, allowed[0]!, "order")), "배달 주문") };
+  return { ...markPick(c, quoted?.items?.[0]?.name), basis: basisOf([...mandates].reverse().find((mm) => inScope(mm, allowed[0]!, "order")), "배달 주문") };
 }
 
 export async function runAgent(env: Env, request: string, mode: "mock" | "claude"): Promise<RunResult> {

@@ -409,3 +409,14 @@ button { color: inherit; }
 
 .judge-fold { margin-top: 8px; }
 .judge-fold > summary { font-size: 12.5px; color: var(--muted); cursor: pointer; }
+
+/* 대화 안 선택 칸(추천 메뉴·결제하기) */
+.pick-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; white-space: normal; }
+.pick { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; font: inherit; color: var(--ink); }
+.pick b { font-size: 14.5px; }
+.pick small { font-size: 12px; color: var(--muted); }
+.pick:not(:disabled):hover { border-color: var(--brand); background: var(--brand-tint2); }
+.pick:disabled { cursor: default; opacity: .6; }
+.pick.primary { background: var(--brand); border-color: var(--brand); color: #fff; align-items: center; }
+.pick.primary small { color: #e7fbf6; }
+.judge-rank { flex: none; min-width: 34px; text-align: center; font-weight: 800; font-size: 12.5px; color: var(--deep); background: #fff; border-radius: 8px; padding: 3px 0; }
