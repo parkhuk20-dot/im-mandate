@@ -17,7 +17,8 @@ sed -e 's|^ANTHROPIC_BASE_URL=.*|ANTHROPIC_BASE_URL=https://im-mandate.vercel.ap
     .env.example > "$TMP/.env"                                 # 심사용 중계 주소와 접속 코드(진짜 키가 아니다)
 
 # 키가 섞여 들어갔는지 마지막 확인(이 스크립트 자신은 검사에서 뺀다)
-if grep -rqE "sk""-ant-|sk""-[A-Za-z0-9]{20,}" "$TMP" --exclude=make-submission.sh; then echo "키처럼 보이는 문자열이 있다. 중단한다."; exit 1; fi
+# 접두사만 언급한 문서가 걸리지 않게 실제 키 길이까지 본다
+if grep -rqE "sk""-[A-Za-z0-9_-]{20,}" "$TMP" --exclude=make-submission.sh; then echo "키처럼 보이는 문자열이 있다. 중단한다."; exit 1; fi
 # zip 대신 python으로 묶는다(한글 파일 이름이 깨지지 않게 UTF-8 표시를 넣는다)
 python3 - "$TMP" "$OUT" <<'PY'
 import os, sys, zipfile
