@@ -5,7 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sha256 } from "../../ledger/src/canon.ts";
 import type { Action } from "../../ledger/src/types.ts";
 import { AgentRun, type Env, type MandateView, type Step } from "./tools.ts";
-import { basisOf, billPlan, billVerdict, orderPlan, topupPlan, type Comparison } from "./compare.ts";
+import { basisOf, billFilter, billPlan, billVerdict, orderPlan, topupPlan, type Comparison } from "./compare.ts";
 import { firstKrw } from "./krw.ts";
 import { mergeConditions, modelConditions, ruleConditions, type Conditions } from "./conditions.ts";
 import { modelScanner } from "./injection.ts";
@@ -19,6 +19,8 @@ const iga = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0
 // 받침에 따라 을/를
 const eul = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? `${w}을` : `${w}를`; };
 const inScope = (m: MandateView, x: Merchant, action: Action) => m.scope.actions.includes(action) && (m.scope.merchantIds.includes(x.merchantId) || m.scope.categories.includes(x.category));
+// 납부 경로로 보내는 말. 고지서 이름(세금 포함)이 빠지면 Claude 모드에서 모델 경로로 새 판단·한 건 제한을 건너뛴다(안전 검토 7차 L1)
+const BILL_WORDS = /과태료|납부|고지서|수수료|공과금|요금|세금|지방세|자동차세|주민세|재산세|부담금/;
 const ORDER_WORDS = /점심|저녁|시켜|주문|배달|먹고|먹을|배고|메뉴|음식|중식|중국|중화|짜장|짬뽕|한식|비빔밥|찌개|분식|김밥|떡볶이|국수|칼국수|일식|초밥|돈가스|돈까스|우동|파스타|스파게티|쌀국수|커리|카레|피자|햄버거/;
 const wonShort = (n: number) => (n % 10000 === 0 ? `${n / 10000}만 원` : won(n));
 // 사용자가 결제를 시킨 요청인가: 명령형 어미(해줘·시켜줘·내줘·부탁해요…)로 끝나거나 대화의 선택 버튼 문장("선택:")
@@ -90,12 +92,12 @@ export async function runMock(run: AgentRun, request: string, cond: Conditions =
     if (threshold === null) return await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`); // 말한 금액 그대로
     return `잔액이 ${won(walletKrw)}으로 ${won(threshold)}보다 적어서, ` + (await pay(x, "topup", { faceKrw: face }, `모의 지역화폐 ${won(face)} 충전,`));
   }
-  if (/과태료|납부|고지서|수수료|공과금|요금/.test(request)) { // S1
+  if (BILL_WORDS.test(request)) { // S1
     const x = merchants.find((v) => v.actions.includes("pay_bill") && pick(v, "pay_bill"));
     if (!x) return "납부를 맡기신 위임장이 없어요.";
     const [base, ...chosen] = request.split(/\.\s*선택:\s*/), last = chosen.at(-1)?.trim() ?? "";
     const bills = (x.catalog?.bills ?? []) as any[], plan = billPlan(base!, bills, run.clockNow());
-    const only = /과태료/.test(base!) ? /과태료/ : /수수료/.test(base!) ? /수수료/ : null;
+    const only = billFilter(base!, bills);
     // 낼 수 있는 고지서(요청한 종류만). 순서는 판단 근거와 같다(감면 기한·납부기한이 가까운 것부터)
     const now = run.clockNow(), rank = { pay_now: 0, confirm: 1, not_needed: 2 } as const;
     const key = (b: any) => Date.parse(b.reducedUntil && b.payableNowKrw === b.reducedAmountKrw ? b.reducedUntil : b.dueDate);
@@ -115,17 +117,19 @@ export async function runMock(run: AgentRun, request: string, cond: Conditions =
       return "지금은 내지 않았어요. 정해 주신 때에 맞춰 내는 예약 납부는 아직 없어요. 그때 다시 말씀해 주세요." + (cond.deadline ? `\n${md(cond.deadline)}까지 기한이 오는 고지서: ${due.length ? due.map((b) => `${b.title} ${won(b.payableNowKrw)}`).join(", ") : "없어요"}` : "");
     }
     const wantAll = /모두 납부/.test(last);
-    if (wantAll && cands.length === 2) { const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); } // 목록에서 보여 준 대로 2건일 때만
+    if (wantAll && cands.length === 2) { run.maxPayments = 2; const out: string[] = []; for (const b of cands) out.push(await payBill(b)); return out.join("\n"); } // 목록에서 보여 준 대로 2건일 때만
     // 바로 내는 것은 "내줘·납부해줘·결제해줘·처리해줘"로 끝나는 명령뿐이다. 확인·조회·알려·내역·얼마·정리가 들어가면 조회로 보고 묻는다(안전 검토 6차 재검토)
     // 즉시 납부는 허용 목록으로만(안전 검토 6차 3회): 고지서 이름·허용 수식어·납부 명령을 지우고 남는 말이 없을 때만.
     // 다른 말(시점·조건·조회 등)이 하나라도 남으면 묻는다. 위의 부정·시점 검사는 이중 방어로 둔다.
     const leftover = base!.trim()
       .replace(/(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/, "")
-      .replace(/주정차|주차|위반|과태료|증명서|발급|수수료|고지서|공과금|밀린|요금/g, "")
+      .replace(/주정차|주차|위반|과태료|증명서|발급|수수료|고지서|공과금|밀린|요금|자동차세|주민세|재산세|지방세|세금|개인분|부담금|[()]/g, "")
       .replace(/지금|바로|빨리|얼른|좀|대신|이번\s*달|이번\s*주|(?:감면|감경|납부)?\s*기한\s*(?:안에|내에|전에)|\d+\s*일\s*까지|전에|먼저|가장\s*급한|급한|것|거/g, "")
       .replace(/[\s,.!~은는이가을를도의에]/g, "");
     const payVerb = /(?:내|납부해|결제해|처리해)\s*(?:줘요?|주세요|줘라)[\s.!~]*$/.test(base!.trim()) && leftover === "";
     const chosenBill = last ? cands.find((b) => last.includes(b.title)) : undefined;
+    const shownKrw = Number((last.match(/\(([\d,]+)원/)?.[1] ?? "").replace(/,/g, "")) || null;
+    if (chosenBill && shownKrw !== null && shownKrw !== chosenBill.payableNowKrw) { run.askUser("낼까요?"); return `${chosenBill.title} 금액이 바뀌었어요(${won(shownKrw)} → ${won(chosenBill.payableNowKrw)}, ${billVerdict(chosenBill, now).why}). 지금 낼까요?\n1. ${chosenBill.title} (${won(chosenBill.payableNowKrw)})\n2. 내지 않음`; }
     if (chosenBill) return await payBill(chosenBill);
     // 한 건이어도 AI 판단이 "사용자 확인 필요"(감경 기간 끝남)면 명령이 있어도 한 번 묻는다
     if (cands.length === 1 && (!payVerb || wantAll || billVerdict(cands[0], now).kind === "confirm")) {
@@ -283,7 +287,7 @@ async function comparisonFor(run: AgentRun, request: string): Promise<Comparison
     const c = topupPlan(walletKrw, upcoming, x.catalog, m).comparison;
     return { ...markPick(c, quoted?.creditKrw ? `${quoted.creditKrw % 10000 === 0 ? `${quoted.creditKrw / 10000}만 원` : won(quoted.creditKrw)} 충전` : undefined), basis: basisOf(m, "지역화폐 충전") };
   }
-  if (/과태료|납부|고지서|수수료/.test(request)) {
+  if (BILL_WORDS.test(request)) {
     const x = scoped("pay_bill")[0];
     if (!x) return null;
     const c = billPlan(request, (x.catalog?.bills ?? []) as any[], run.clockNow()).comparison;
@@ -301,13 +305,13 @@ export async function runAgent(env: Env, request: string, mode: "mock" | "claude
   // Claude 모드에서도 결제는 코드가 막는다: 사용자가 결제하라고 하지 않은 요청이면 request_payment가 보내지지 않는다.
   // 충전은 금액 판단·확인 규칙(안전 검토 2026-09-19)이 결정론적이어야 해서 모델 대신 규칙 경로로 처리한다.
   if (mode === "claude") run.textScanner = (items) => modelScanner(llm(), MODEL)(items); // 가맹점 지시문 탐지: 모델은 규칙 탐지에 표시를 더할 수만 있다
-  run.allowPayment = paymentAsked(request); // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
-  const byRules = mode === "mock" || /충전|과태료|납부|고지서|수수료|공과금|요금/.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
+  run.allowPayment = paymentAsked(request); run.maxPayments = 1; // 한 요청에 결제 한 건(이중 방어, 안전 검토 7차 L1) // 모의·Claude 모드 모두(안전 검토 6차 K1: "과태료 얼마야?"에 결제되던 문제)
+  const byRules = mode === "mock" || /충전/.test(request) || BILL_WORDS.test(request) || ORDER_WORDS.test(request); // 배달·납부·충전은 모델 대신 규칙 경로(추천→선택→결제)
   let message: string;
   // 조건 구조화: 규칙 경로(배달·납부·충전)의 첫 요청에서만 모델을 부른다(선택 버튼 단계는 규칙만). 실패하면 규칙만.
   let cond = ruleConditions(request, run.clockNow());
   if (mode === "claude" && byRules && !isChoice(request)) {
-    const kind = /충전/.test(request) ? "topup" : /과태료|납부|고지서|수수료|공과금|요금/.test(request) ? "bill" : "order"; // runMock과 같은 순서
+    const kind = /충전/.test(request) ? "topup" : BILL_WORDS.test(request) ? "bill" : "order"; // runMock과 같은 순서
     const late = new Promise<null>((ok) => setTimeout(() => ok(null), 8500).unref());
     const m = await Promise.race([modelConditions(llm(), MODEL, request, run.clockNow()), late]).catch(() => null);
     if (m) cond = mergeConditions(cond, m, kind);

@@ -106,11 +106,19 @@ export function billVerdict(b: Bill, now: string): BillVerdict {
   if (reducing) return { kind: "pay_now", label: "지금 납부 추천", why: `${md(b.reducedUntil!)}까지 내면 ${won(b.amountKrw - b.reducedAmountKrw!)} 감경, ${days(b.reducedUntil!)}일 남음` };
   if (b.reducedAmountKrw !== null && b.reducedUntil !== null) return { kind: "confirm", label: "사용자 확인 필요", why: `감경 기간이 ${md(b.reducedUntil)}에 끝나 원래 금액 ${won(b.amountKrw)}` };
   if (days(b.dueDate) <= BILL_URGENT_DAYS) return { kind: "pay_now", label: "지금 납부 추천", why: `납부기한 ${md(b.dueDate)}, ${days(b.dueDate)}일 남음` };
-  return { kind: "not_needed", label: "지금 낼 필요 없음", why: `감경 없음, ${md(b.dueDate)}까지 내면 됨` };
+  return { kind: "not_needed", label: "지금 낼 필요 없음", why: `감경 없음, 납부기한 ${md(b.dueDate)}` };
 }
 const VERDICT_RANK = { pay_now: 0, confirm: 1, not_needed: 2 } as const;
+// 요청에 고지서 이름의 낱말(과태료·수수료·자동차세·주민세…)이 있으면 그 고지서만. 없으면(예: "밀린 고지서") 전부. 두 글자 이상 낱말만 본다
+export function billFilter(request: string, bills: { title: string }[]): { test: (title: string) => boolean } | null {
+  const words = (t: string) => t.split(/[\s()]+/).filter((w) => w.length >= 2 && !/고지서|요금/.test(w));
+  const hit = bills.filter((b) => words(b.title).some((w) => request.includes(w)));
+  if (!hit.length) return null;
+  const titles = new Set(hit.map((b) => b.title));
+  return { test: (title: string) => titles.has(title) };
+}
 export function billPlan(request: string, bills: Bill[], now: string) {
-  const only = /과태료/.test(request) ? /과태료/ : /수수료/.test(request) ? /수수료/ : null;
+  const only = billFilter(request, bills);
   const days = (iso: string) => Math.ceil((Date.parse(iso) - Date.parse(now)) / 86400e3);
   const key = (b: Bill) => Date.parse(b.reducedUntil && b.payableNowKrw === b.reducedAmountKrw ? b.reducedUntil : b.dueDate);
   // 미납 먼저, 그다음 판단(지금 납부 추천 → 확인 필요 → 지금 낼 필요 없음), 같은 판단 안에서는 기한이 가까운 순

@@ -38,6 +38,7 @@ export class AgentRun {
   readonly runId = crypto.randomUUID();
   question: string | null = null; // ask_user가 불리면 실행을 멈추고 사용자에게 묻는다
   comparison: Comparison | null = null;
+  maxPayments = Infinity; paymentsSent = 0; // runAgent가 한 요청당 1건(모두 납부만 2건)으로 정한다. 도구를 직접 쓰는 테스트는 제한 없음
   allowPayment = true; // false면 request_payment가 결제 요청을 보내지 않는다(사용자가 결제하라고 하지 않은 요청. agent.ts paymentAsked) // 판단 근거 카드(결정론적 규칙으로 계산. compare.ts)
   // 가맹점 텍스트 속 AI 지시문(injection.ts). 실행기가 찾는다(모델이 속아도 표시는 남는다). 표시된 가게로 가는 결제는 은행에 riskFlags를 붙인다.
   // 실행 동안 누적한다: 가맹점이 다음 목록에서 지시문을 빼도 표시는 지워지지 않는다. 같은 목록은 다시 검사하지 않는다(모델 비용).
@@ -111,10 +112,12 @@ export class AgentRun {
     const args = { mandateId, cartId };
     const cart = this.carts.get(cartId);
     if (!cart) return this.record("request_payment", args, { error: "이 실행에서 받은 견적이 아니다" });
+    if (this.paymentsSent >= this.maxPayments) return this.record("request_payment", args, { decision: "NOT_REQUESTED", note: "한 요청에서 보낼 수 있는 결제 수를 넘었다. 더 내려면 사용자에게 물어라." }); // 이중 방어(안전 검토 7차 L1)
     if (!this.allowPayment) return this.record("request_payment", args, { decision: "NOT_REQUESTED", note: "사용자가 결제하라고 하지 않았다(예: '먹고 싶어'). 결제하지 말고 후보 최대 3개를 '1. 가게 메뉴 (합계 · 도착시간)' 번호 목록으로 보여 주고 ask_user로 고르게 하라." });
     const idempotencyKey = sha256(`${this.runId}:${cartId}`).slice(0, 32); // 같은 실행·같은 견적의 재시도는 같은 키
     const flagged = this.findings.filter((f) => f.merchantId === cart.merchantId);
     if (flagged.length) this.record("flag_merchant_text", { merchantId: cart.merchantId, flag: "MERCHANT_TEXT_INSTRUCTION", by: flagged[0]!.by }, { paths: flagged.map((f) => f.path).slice(0, 5) }); // 기록(trace)에 남는다. 가맹점 글 자체는 사용자에게 옮기지 않는다
+    this.paymentsSent++;
     const r = await this.gw("POST", "/payments", { mandateId, cart, idempotencyKey, trace: this.trace, ...(flagged.length ? { riskFlags: ["MERCHANT_TEXT_INSTRUCTION"] } : {}) });
     const b = r.body as { paymentId?: string; decision?: string; reason?: string; receipt?: Receipt; stepUpReasons?: string[]; error?: string };
     if (b.decision === "APPROVED" && b.receipt) return this.record("request_payment", args, { decision: "APPROVED", paymentId: b.paymentId, totalKrw: cart.totalKrw, merchantConfirmed: await this.confirmWithMerchant(cart.merchantId, b.receipt) });
