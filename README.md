@@ -13,7 +13,7 @@
 
 ## 빠른 시작
 
-Node 24 이상이 필요합니다(`node -v`).
+Node 24 이상이 필요합니다(`node -v`). Windows는 **WSL**이나 **Git Bash**에서 실행합니다(`scripts/demo.sh`가 셸 스크립트입니다). 설치 없이 보시려면 위의 배포 주소를 쓰면 됩니다.
 
 ```bash
 npm install && npm --prefix ledger/chain install && npm --prefix app install
