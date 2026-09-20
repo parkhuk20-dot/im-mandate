@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ContractFactory, JsonRpcProvider, Network, Wallet } from "ethers";
 import { HARDHAT_ACCOUNT0_KEY } from "../src/anchor.ts";
+const NPX = process.platform === "win32" ? "npx.cmd" : "npx"; // 윈도우는 npx.cmd로만 실행된다
 
 const CHAIN_DIR = fileURLToPath(new URL("../chain/", import.meta.url));
 const ARTIFACT = `${CHAIN_DIR}artifacts/contracts/MandateRegistry.sol/MandateRegistry.json`;
@@ -13,7 +14,7 @@ const ARTIFACT = `${CHAIN_DIR}artifacts/contracts/MandateRegistry.sol/MandateReg
 export async function deploy(opts: { rpcUrl?: string; signerKey?: string; chainId?: number; out: string; log?: (s: string) => void } ) {
   const log = opts.log ?? (() => {});
   const rpcUrl = opts.rpcUrl ?? "http://127.0.0.1:8545", chainId = opts.chainId ?? 31337;
-  const c = spawnSync("npx", ["hardhat", "compile"], { cwd: CHAIN_DIR, encoding: "utf8" });
+  const c = spawnSync(NPX, ["hardhat", "compile"], { cwd: CHAIN_DIR, encoding: "utf8" });
   if (c.status !== 0) throw new Error("hardhat compile 실패: " + c.stderr + c.stdout);
   const art = JSON.parse(readFileSync(ARTIFACT, "utf8")) as { abi: unknown[]; bytecode: string };
   const provider = new JsonRpcProvider(rpcUrl, chainId, { staticNetwork: new Network("local", chainId) });

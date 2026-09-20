@@ -13,7 +13,7 @@
 
 ## 빠른 시작
 
-Node 24 이상이 필요합니다(`node -v`). Windows는 **WSL**이나 **Git Bash**에서 실행합니다(`scripts/demo.sh`가 셸 스크립트입니다). 설치 없이 보시려면 위의 배포 주소를 쓰면 됩니다.
+Node 24 이상이 필요합니다(`node -v`). **Windows는 PowerShell에서 `.\scripts\demo.ps1`** 을 쓰면 됩니다(아래 `scripts/demo.sh`와 같은 일을 합니다). 설치 없이 보시려면 위의 배포 주소를 쓰면 됩니다.
 
 ```bash
 npm install && npm --prefix ledger/chain install && npm --prefix app install
@@ -27,7 +27,7 @@ scripts/demo.sh
 
 | 명령 | 하는 일 |
 |---|---|
-| `scripts/demo.sh` | 블록체인·은행·에이전트·모의 가맹점 4곳·앱을 한 번에 켭니다(이전 기록 유지) |
+| `scripts/demo.sh` (Windows: `demo.ps1`) | 블록체인·은행·에이전트·모의 가맹점 4곳·앱을 한 번에 켭니다(이전 기록 유지) |
 | `scripts/demo.sh --fresh` | 기록을 지우고 처음부터 |
 | `scripts/demo.sh stop` | 끄기(`stop --all`이면 블록체인까지) |
 | `npm test` | 자동 테스트 118건(실제 로컬 EVM 연동 1건 포함) |
@@ -127,7 +127,7 @@ node scripts/fetch-daegu-food.ts && node scripts/build-daegu-stores.ts
 | `merchants/` | 모의 가맹점 4곳(배달·충전소·행정 납부·악성). 배달 가게는 공공데이터에서 생성 |
 | `app/` | 사용자 앱(React 19 · TypeScript · Vite) |
 | `api/` | 배포용 서버(방문자별 공간, Redis 저장, 심사용 모델 중계 `llm.ts`) |
-| `scripts/` | `demo.sh`(시연 환경), `tamper-demo.ts`(은행 DB 변조 시연), `fetch-daegu-food.ts`·`build-daegu-stores.ts`(공공데이터) |
+| `scripts/` | `demo.sh`·`demo.ps1`(시연 환경), `tamper-demo.ts`(은행 DB 변조 시연), `fetch-daegu-food.ts`·`build-daegu-stores.ts`(공공데이터) |
 | `docs/` | 명세·제안서·연동안·조사 자료·안전 검토 |
 
 배포본은 블록체인 대신 앵커 파일을 쓰고, 기록은 Upstash Redis에 방문 브라우저별로 7일 보관합니다. **정본 시연은 로컬 실행**입니다(로컬 EVM + Claude 모드).

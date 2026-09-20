@@ -10,9 +10,11 @@ LOGS=.demo-logs; mkdir -p "$LOGS"
 export ANCHOR_RPC_URL="${ANCHOR_RPC_URL:-http://127.0.0.1:8546}"
 stop_services() { [ -f "$LOGS/pids" ] && while read -r p; do kill "$p" 2>/dev/null; done < "$LOGS/pids"; rm -f "$LOGS/pids"; }
 stop_chain() { [ -f "$LOGS/chain.pid" ] && kill "$(cat "$LOGS/chain.pid")" 2>/dev/null; rm -f "$LOGS/chain.pid"; pkill -f "hardhat node --port 8546" 2>/dev/null; true; }
-chain_alive() { [ -f "$LOGS/chain.pid" ] && kill -0 "$(cat "$LOGS/chain.pid")" 2>/dev/null && nc -z 127.0.0.1 8546 2>/dev/null; }
+# 포트 확인은 nc 대신 node로 한다(nc는 윈도우 Git Bash 등에 없다).
+port_open() { node -e 'const s=require("net").connect(+process.argv[1],"127.0.0.1");s.setTimeout(1000);s.on("connect",()=>{s.end();process.exit(0)});s.on("error",()=>process.exit(1));s.on("timeout",()=>{s.destroy();process.exit(1)})' "$1" 2>/dev/null; }
+chain_alive() { [ -f "$LOGS/chain.pid" ] && kill -0 "$(cat "$LOGS/chain.pid")" 2>/dev/null && port_open 8546; }
 bg() { name=$1; shift; "$@" > "$LOGS/$name.log" 2>&1 & echo $! >> "$LOGS/pids"; }
-wait_port() { i=0; while ! nc -z 127.0.0.1 "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt 60 ] && { echo "포트 $1 대기 실패. $LOGS 확인"; exit 1; }; sleep 0.5; done; }
+wait_port() { i=0; while ! port_open "$1"; do i=$((i+1)); [ $i -gt 60 ] && { echo "포트 $1 대기 실패. $LOGS 확인"; exit 1; }; sleep 0.5; done; }
 
 if [ "$1" = "stop" ]; then
   stop_services

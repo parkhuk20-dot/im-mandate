@@ -16,6 +16,7 @@ import { ANCHOR_ABI, EvmAnchorAdapter, HARDHAT_ACCOUNT0_KEY } from "../../ledger
 import { keyIdOf, newKey, signDoc, spkiOf } from "../../ledger/src/sig.ts";
 import { cartTotal, type CartMandateCore, type IntentMandateCore } from "../../ledger/src/types.ts";
 import { evmReader, verifyEvidence, type Evidence } from "../../ledger/src/verify.ts";
+const NPX = process.platform === "win32" ? "npx.cmd" : "npx"; // 윈도우는 npx.cmd로만 실행된다
 
 const CHAIN_DIR = fileURLToPath(new URL("../../ledger/chain/", import.meta.url));
 const PORT = 8547, RPC = `http://127.0.0.1:${PORT}`; // 8545·8546은 시연·다른 프로젝트가 쓴다
@@ -23,7 +24,7 @@ const HARDHAT_ACCOUNT1_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a84
 const skip = !existsSync(join(CHAIN_DIR, "node_modules", "hardhat")) && "ledger/chain에 hardhat이 없다";
 
 test("실제 EVM: 등록·결제 → 철회 → DB를 되돌려도 거절 → 앵커 → 체인에서 직접 읽어 판정, 배포자 아닌 계정은 쓰지 못한다", { skip, timeout: 120_000 }, async () => {
-  const node = spawn("npx", ["hardhat", "node", "--port", String(PORT)], { cwd: CHAIN_DIR, stdio: "ignore", detached: true });
+  const node = spawn(NPX, ["hardhat", "node", "--port", String(PORT)], { cwd: CHAIN_DIR, stdio: "ignore", detached: true });
   const stop = () => { try { process.kill(-node.pid!, "SIGTERM"); } catch {} };
   try {
     for (let i = 0; ; i++) { // 노드가 뜰 때까지

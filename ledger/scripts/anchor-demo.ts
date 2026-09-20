@@ -9,6 +9,7 @@ import { deploy } from "./deploy.ts";
 import { EvmAnchorAdapter, HARDHAT_ACCOUNT0_KEY } from "../src/anchor.ts";
 import { Ledger } from "../src/ledger.ts";
 import { hashCanonical, readChainMandateStatus, sha256 } from "../src/canon.ts";
+const NPX = process.platform === "win32" ? "npx.cmd" : "npx"; // 윈도우는 npx.cmd로만 실행된다
 
 const CHAIN_DIR = fileURLToPath(new URL("../chain/", import.meta.url));
 const VERIFY = fileURLToPath(new URL("./verify-proof.ts", import.meta.url));
@@ -25,7 +26,7 @@ async function rpcReady(url: string, ms = 30_000) {
 }
 
 // 8545를 다른 세션이 쓰고 있으면 ANCHOR_RPC_URL=http://127.0.0.1:8546 처럼 포트를 바꿔 돌린다.
-const node = spawn("npx", ["hardhat", "node", "--port", new URL(RPC).port || "8545"], { cwd: CHAIN_DIR, stdio: ["ignore", "pipe", "pipe"], detached: true });
+const node = spawn(NPX, ["hardhat", "node", "--port", new URL(RPC).port || "8545"], { cwd: CHAIN_DIR, stdio: ["ignore", "pipe", "pipe"], detached: true });
 node.stderr.on("data", (d) => process.stderr.write(`[hardhat] ${d}`));
 const stop = () => { try { process.kill(-node.pid!, "SIGTERM"); } catch {} };
 process.on("exit", stop);
